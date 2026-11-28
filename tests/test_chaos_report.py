@@ -37,6 +37,13 @@ def test_summary_adds_up_runs_by_mode():
     assert s["unsafe"]["lost"] == 4 and s["unsafe"]["runs_with_violations"] == 1
 
 
+def test_redis_wipes_count_as_crashes_and_old_rows_without_them_still_load():
+    block = chaos_report.render([_row("safe", redis_wipes=2), _row("safe"), _row("unsafe")])
+    # 2 x (10 + 1 + 1) + 2 wipes = 26
+    assert "**200 jobs, 26 injected crashes, 0 lost jobs" in block
+    assert "| Redis killed with SIGKILL and restarted EMPTY (all data deleted) | 2 | 0 |" in block
+
+
 def test_headline_is_built_from_the_rows():
     block = chaos_report.render([_row("safe"), _row("unsafe", lost=3)])
     # 10 worker kills + 1 dispatcher kill + 1 Redis restart = 12 crashes

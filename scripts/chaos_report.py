@@ -34,7 +34,7 @@ def summarize(rows: list[dict]) -> dict:
         return sum(r[key] for r in rows if r["mode"] == mode)
 
     def fault(mode: str, key: str) -> int:
-        return sum(r["faults"][key] for r in rows if r["mode"] == mode)
+        return sum(r["faults"].get(key, 0) for r in rows if r["mode"] == mode)
 
     def kind(mode: str, k: str) -> int:
         return sum(r["violations"].get(k, 0) for r in rows if r["mode"] == mode)
@@ -56,6 +56,7 @@ def summarize(rows: list[dict]) -> dict:
             "worker_kills_mid_job": fault(mode, "worker_kills_mid_job"),
             "dispatcher_kills": fault(mode, "dispatcher_kills"),
             "redis_restarts": fault(mode, "redis_restarts"),
+            "redis_wipes": fault(mode, "redis_wipes"),
             "redelivered_jobs": total(mode, "redelivered_jobs"),
             "workers": sorted({r["workers"] for r in runs}),
         }
@@ -63,10 +64,14 @@ def summarize(rows: list[dict]) -> dict:
     return s
 
 
+def _faults(m: dict) -> int:
+    return m["worker_kills"] + m["dispatcher_kills"] + m["redis_restarts"] + m["redis_wipes"]
+
+
 def render(rows: list[dict]) -> str:
     s = summarize(rows)
     safe, bad = s["safe"], s["unsafe"]
-    faults = safe["worker_kills"] + safe["dispatcher_kills"] + safe["redis_restarts"]
+    faults = _faults(safe)
     workers = "/".join(str(w) for w in safe["workers"])
     def row(label: str, ok: str, broken: str) -> str:
         return f"| {label} | {ok} | {broken} |"
@@ -98,6 +103,7 @@ def render(rows: list[dict]) -> str:
         row("Worker processes killed with SIGKILL", kills(safe), kills(bad)),
         both("Dispatcher killed with SIGKILL", "dispatcher_kills"),
         both("Redis killed with SIGKILL and restarted", "redis_restarts"),
+        both("Redis killed with SIGKILL and restarted EMPTY (all data deleted)", "redis_wipes"),
         both("Jobs that ran more than once", "redelivered_jobs"),
         row("Lost jobs", f"**{safe['lost']}**", _n(bad["lost"])),
         row(
@@ -120,10 +126,11 @@ def render(rows: list[dict]) -> str:
 def render_headline(rows: list[dict]) -> str:
     s = summarize(rows)
     safe, bad = s["safe"], s["unsafe"]
-    faults = safe["worker_kills"] + safe["dispatcher_kills"] + safe["redis_restarts"]
+    faults = _faults(safe)
     sentence = (
         f"**Delivery checked under real crashes:** {_n(safe['jobs'])} jobs, {_n(faults)} "
-        f"processes killed with SIGKILL (workers, dispatcher, Redis), {safe['lost']} lost jobs, "
+        f"processes killed with SIGKILL (workers, dispatcher, Redis; {safe['redis_wipes']} times "
+        f"Redis came back with all its data gone), {safe['lost']} lost jobs, "
         f"{safe['duplicate_outputs']} duplicate outputs. A deliberately broken worker was "
         f"caught in {bad['runs_with_violations']} of {bad['runs']} runs. "
         "[How it is checked](#checked-under-crashes)."

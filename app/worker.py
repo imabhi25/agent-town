@@ -37,6 +37,7 @@ from app.jobs import clamp_latency
 from app.planner import Planner, build_gemini_planner, make_plan
 from app.protection import Protection, deferral_delay
 from app.providers.mock_llm import MockLLM, ProviderError
+from app.reconcile import reconcile, reconcile_if_needed
 from app.recovery import (
     RecoveryConfig,
     beat,
@@ -605,6 +606,8 @@ async def worker_loop(
             # The claimed messages go to THIS worker, which is alive by definition.
             if time.monotonic() - last_recovery >= recovery.interval:
                 last_recovery = time.monotonic()
+                # Did Redis lose its data since the last reconcile? (one GET; see reconcile.py)
+                await reconcile_if_needed(pool, redis)
                 for msg_id, fields in await claim_stale(
                     redis, STREAM, GROUP, worker_id, recovery.lease
                 ):
@@ -654,6 +657,7 @@ async def worker_loop(
                 # Redis lost the stream or group (flush, eviction): recreate it and carry on.
                 log.warning("%s: consumer group missing; recreating", worker_id)
                 await ensure_group(redis)
+                last_recovery = 0.0  # reconcile on the next pass instead of after an interval
             else:
                 log.exception("%s: redis error; continuing", worker_id)
                 await asyncio.sleep(0.5)
@@ -804,7 +808,6 @@ def build_worker_pool(
 
 async def main() -> None:
     from app.db import create_pool
-    from app.reconcile import reconcile
     from app.redis_budget import CountingRedis
 
     pool = await create_pool(min_size=1, max_size=settings.worker_count + 2)
