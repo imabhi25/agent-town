@@ -1,0 +1,123 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+
+// Full stack, nothing mocked between the browser and Postgres: the page is the built app, the API is
+// the real FastAPI process with embedded workers (scripts/e2e_backend.py). The browser drives the
+// UI; the test reads the backend's own answers (GET /goals/{id}, GET /state) to check the outcome,
+// so a test passes only if the engine really did the work, not just if the map looked right.
+
+const API = "http://127.0.0.1:8000";
+
+interface Worker { id: string; job_id: string | null }
+interface State { workers: Worker[]; queue: Record<string, number> }
+interface Goal { status: string; plan_source: string; tasks: { status: string; needs_approval: boolean }[] }
+
+const state = async (request: APIRequestContext): Promise<State> => (await request.get(`${API}/state`)).json();
+const goal = async (request: APIRequestContext, id: string): Promise<Goal> => (await request.get(`${API}/goals/${id}`)).json();
+const summary = (page: Page) => page.getByTestId("summary");
+
+/** Open the page and wait until it has switched from the recorded trace to the live backend. */
+async function openLive(page: Page) {
+  await page.goto("/");
+  await expect(page.getByTestId("pill")).toHaveText("Live Backend Connected");
+  await expect(page.getByTestId("mode")).toHaveText("Showing: live");
+}
+
+/** Type a goal and press Plan it, the way a visitor does. Returns the goal id the API created. */
+async function planGoal(page: Page, prompt: string): Promise<string> {
+  const created = page.waitForResponse((r) => r.url().endsWith("/goals") && r.request().method() === "POST");
+  await page.getByRole("textbox").fill(prompt);
+  await page.getByRole("button", { name: "Plan it" }).click();
+  const res = await created;
+  expect(res.status()).toBe(201);
+  return (await res.json()).id;
+}
+
+async function approveFromTheMap(page: Page) {
+  const cards = page.getByRole("region", { name: "Approvals needed" });
+  await expect(cards).toBeVisible({ timeout: 45_000 });
+  await expect(summary(page)).toContainText("awaiting approval");
+  await cards.getByRole("button", { name: "Approve" }).first().click();
+}
+
+async function expectGoalSucceeded(request: APIRequestContext, id: string) {
+  await expect.poll(async () => (await goal(request, id)).status, { timeout: 45_000 }).toBe("succeeded");
+  const g = await goal(request, id);
+  expect(g.plan_source).toBe("mock"); // offline: no key, so the mock planner planned it
+  expect(g.tasks.length).toBeGreaterThan(0);
+  expect(g.tasks.every((t) => t.status === "succeeded")).toBe(true);
+}
+
+test("a typed goal is planned, runs on the workers, waits for approval, and finishes", async ({ page, request }) => {
+  await openLive(page);
+  await expect(summary(page)).toContainText("3 workers");
+
+  const id = await planGoal(page, "Plan a weekend in Lisbon");
+  // the planner job and the first tasks run: workers turn busy on the map
+  await expect(summary(page)).toContainText(/[1-9] busy/);
+  await approveFromTheMap(page);
+
+  await expectGoalSucceeded(request, id);
+  await expect(page.getByRole("region", { name: "Approvals needed" })).toHaveCount(0);
+  await expect(summary(page)).toContainText("0 queued");
+  await expect(summary(page)).toContainText("0 dead");
+  await page.screenshot({ path: "test-results/fullstack/goal-done.png" });
+});
+
+test("a worker killed mid-job: its job is reclaimed by another worker and the goal still finishes", async ({ page, request }) => {
+  await openLive(page);
+  const id = await planGoal(page, "Plan a trip to Montreal");
+
+  // Find a worker that is really inside a task (a task runs 1.5-2 s; the planner job is quick), so
+  // require the same job on the same worker on two reads 300 ms apart.
+  let victim = "";
+  let jobId = "";
+  await expect
+    .poll(async () => {
+      const a = await state(request);
+      await page.waitForTimeout(300);
+      const b = await state(request);
+      const w = b.workers.find((x) => x.job_id && a.workers.some((y) => y.id === x.id && y.job_id === x.job_id));
+      if (w) [victim, jobId] = [w.id, w.job_id!];
+      return victim;
+    }, { timeout: 30_000 })
+    .not.toBe("");
+
+  // Kill it from the chaos panel: a crash, so its Redis message stays unacknowledged.
+  await page.locator('section[aria-labelledby="chaos-h"] select').selectOption(victim);
+  await page.getByRole("button", { name: "Kill worker" }).click();
+  await expect(summary(page)).toContainText("2 workers");
+
+  // After the lease (2.5 s here), recovery hands the same job to a surviving worker (XAUTOCLAIM).
+  await expect
+    .poll(async () => (await state(request)).workers.some((w) => w.id !== victim && w.job_id === jobId), {
+      timeout: 20_000,
+      intervals: [100],
+    })
+    .toBe(true);
+
+  await approveFromTheMap(page);
+  await expectGoalSucceeded(request, id);
+  expect((await state(request)).queue.dead ?? 0).toBe(0);
+
+  // Put the town back to three workers with the Start button.
+  await page.locator('section[aria-labelledby="chaos-h"] select').selectOption("");
+  await page.getByRole("button", { name: "Start worker" }).click();
+  await expect(summary(page)).toContainText("3 workers");
+});
+
+test("a flood of mock jobs is queued, drained by the workers, and none are lost", async ({ page, request }) => {
+  await openLive(page);
+  const before = (await state(request)).queue.succeeded ?? 0;
+  const count = 12;
+
+  const flood = page.locator('section[aria-labelledby="chaos-h"] input[type="number"]');
+  await flood.fill(String(count));
+  await page.getByRole("button", { name: `Flood ${count} mock jobs` }).click();
+
+  await expect
+    .poll(async () => (await state(request)).queue.succeeded ?? 0, { timeout: 45_000 })
+    .toBe(before + count);
+  const q = (await state(request)).queue;
+  expect([q.queued ?? 0, q.running ?? 0, q.retrying ?? 0, q.dead ?? 0]).toEqual([0, 0, 0, 0]);
+  await expect(summary(page)).toContainText("0 queued");
+});

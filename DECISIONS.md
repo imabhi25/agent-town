@@ -343,3 +343,23 @@ one material that lights when the task succeeds, a steep gable roof, a chimney a
 **Recovery uses the production clocks.** Recovery time is what a user of the deployed system would see, so the benchmark runs the default lease (15 s), heartbeat TTL (6 s) and recovery interval (5 s), kills the worker that is running a 2 s job, and reads the takeover time from the `job.recovered` event. The expected answer is "about the lease" and that is the point to make in an interview: a shorter lease recovers faster but risks taking jobs from workers that are only slow, which the heartbeat check guards against.
 
 **README order.** The README now opens with the guarantee and the generated headline numbers, then the live demo, then how it works, then the evidence (chaos campaign, benchmarks), then one Limitations section that collects every caveat. All numbers in the README come from `results/` through the two report scripts, and tests fail if they drift.
+
+## Full-stack end-to-end tests
+The existing Playwright tests play the server themselves (a mocked WebSocket), which is fast and
+lets them test exact UI states, but it cannot catch a break between the page and the engine: a
+renamed event field, a CORS mistake, a recovery bug. `web/e2e-fullstack/` runs the built page
+against the real API, workers, Postgres and Redis, with nothing intercepted.
+- **Assert on the backend, not the pixels.** The browser drives the UI (type a goal, approve, kill a
+  worker, flood); the test then reads `GET /goals/{id}` and `GET /state` to check that every task
+  really succeeded, the killed worker's job was reclaimed by another worker, and no job is dead or
+  still queued. The map is checked only through its text summary.
+- **Prove the test can fail.** With `RECOVERY_INTERVAL=1000` (recovery effectively off) the crash
+  test fails at the "reclaimed by another worker" step, so it is testing recovery, not timing luck.
+- **Offline and free.** `PLANNER=gemini` with no key uses the mock planner; the mock LLM runs every
+  task. No secret is needed in CI.
+- **Short timings, same rule.** Lease 2.5 s, heartbeat TTL 1.5 s (still shorter than the lease, which
+  a unit test checks), so recovery takes seconds instead of 15 s.
+- **A clean start, safely.** `scripts/e2e_backend.py` truncates the tables and flushes Redis before
+  starting, and refuses any host that is not localhost, so a stray `DATABASE_URL` cannot wipe Neon.
+- **Separate config and job.** Different port (4174) and build folder so both Playwright suites can
+  run on one machine, and a separate CI job so a failure says which layer broke.
