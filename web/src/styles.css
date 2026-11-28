@@ -151,7 +151,9 @@ button:disabled:hover { background: #fff; }
 .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); }
 .pill.connected::before { background: var(--green); }
 .pill.offline::before { background: var(--red); }
-.wake-note { margin: 6px 0 0; font-size: 0.85rem; color: var(--muted); }
+.showing { margin-left: auto; color: var(--muted); font-size: 0.85rem; }
+/* the wake-up note is the toolbar's second line, so the status reads as one block */
+.wake-note { flex-basis: 100%; margin: 0; padding-top: 6px; border-top: 1px dashed var(--line); font-size: 0.85rem; color: var(--muted); }
 
 /* Map on the left, presets/playback/pipeline on the right */
 .town { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; margin-top: 14px; }
@@ -187,23 +189,86 @@ button:disabled:hover { background: #fff; }
 .pipeline .stage-name { font-weight: 600; }
 .pipeline .count3d { color: var(--muted); font-size: 0.85rem; }
 
-/* One column: presets and playback first, then the map, then the pipeline and the live controls. */
+/* One column: the map first (it autoplays), then what is happening, then the presets to pick
+   another run, the pipeline and the live controls. */
 @media (max-width: 1000px) {
   .town { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
   .stage, .side { display: contents; }
-  .side .presets { order: 1; }
-  .side .prompt { order: 2; }
-  .map-wrap { order: 3; }
-  .stats { order: 4; margin-top: -4px; }
-  .stage > .notice { order: 5; }
-  .side .pipeline { order: 6; }
-  .live-controls { order: 7; margin-top: 4px; }
+  .map-wrap { order: 1; }
+  .stats { order: 2; margin-top: -4px; }
+  .stage > .notice { order: 3; }
+  .stage > .feed { order: 4; }
+  .side .presets { order: 5; }
+  .side .prompt { order: 6; }
+  .side .pipeline { order: 7; }
+  .live-controls { order: 8; margin-top: 4px; }
 }
 @media (max-width: 640px) {
   main { padding: 12px; }
   h1 { font-size: 1.4rem; }
-  .hero { flex-direction: column; gap: 8px; }
   .tagline { font-size: 0.9rem; }
-  .map3d { aspect-ratio: 16 / 10; }
+  .gh { padding: 4px 10px; font-size: 0.85rem; }
+  /* the engine flow scrolls sideways in one line instead of taking four */
+  .flow { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+  .flow li { flex: none; }
+  .toolbar { gap: 8px; }
+  .showing { margin-left: 0; }
+  .map3d { aspect-ratio: 4 / 3; }
+  .hero { position: relative; display: block; }
+  .hero h1 { padding-right: 140px; }
+  .hero .gh { position: absolute; top: 0; right: 0; }
+  .feed li { grid-template-columns: 1fr; }
+  .feed .feed-time { display: none; }
 }
 progress { accent-color: #9b7fe0; }
+
+/* What's happening: the narrated event stream (feed.ts) */
+.stage > .feed { margin-top: 12px; }
+.feed ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.feed li {
+  display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: baseline;
+  padding: 6px 8px 6px 10px; border-left: 4px solid var(--line); border-radius: 6px; background: #fff;
+  font-size: 0.85rem; line-height: 1.35;
+}
+.feed li:first-child { animation: feed-in 0.35s ease-out; }
+.feed .feed-time { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.tone-good { --tone: var(--green); --tone-bg: #e9f6ec; }
+.tone-warn { --tone: var(--orange); --tone-bg: #fdf0dc; }
+.tone-bad { --tone: var(--red); --tone-bg: #fde8ea; }
+.tone-crash { --tone: #c2394a; --tone-bg: #fbdde1; }
+.tone-recover { --tone: #3d8fd1; --tone-bg: #e2f0fb; }
+.tone-ask { --tone: #9b7fe0; --tone-bg: #efe6fd; }
+.feed li[class*="tone-"] { border-left-color: var(--tone, var(--line)); }
+.feed li.tone-crash, .feed li.tone-recover, .feed li.tone-bad { background: var(--tone-bg); font-weight: 600; }
+@keyframes feed-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+/* The newest notable line, as a caption on the map */
+.map-caption {
+  /* top-left is empty sky in 3D; above the 3D labels (drei's Html z-index range tops out at 16777271) */
+  position: absolute; left: 12px; top: 12px; z-index: 16777272; max-width: min(440px, 52%); margin: 0;
+  padding: 7px 12px 7px 10px; border-radius: 10px; border-left: 4px solid var(--tone, var(--lavender));
+  background: rgb(255 250 242 / 0.94); color: var(--ink); font-size: 0.88rem; font-weight: 600; line-height: 1.3;
+  box-shadow: 0 4px 14px rgb(18 15 25 / 0.25); pointer-events: none; animation: feed-in 0.35s ease-out;
+}
+.map-caption.tone-crash, .map-caption.tone-bad { background: rgb(251 221 225 / 0.96); }
+.map-caption.tone-recover { background: rgb(226 240 251 / 0.96); }
+
+/* Live controls fold to one line while a recording plays */
+details.live-controls > summary { cursor: pointer; list-style: none; padding: 4px 0; }
+details.live-controls > summary::-webkit-details-marker { display: none; }
+details.live-controls > summary::before {
+  content: "▸"; display: inline-block; width: 1em; color: var(--muted); transition: transform 0.15s;
+}
+details.live-controls[open] > summary::before { transform: rotate(90deg); }
+details.live-controls:not([open]) {
+  background: var(--surface); border: 2px dashed var(--line); border-radius: 14px; padding: 8px 12px;
+}
+details.live-controls:not([open]) > summary::after {
+  content: "Kill workers, raise the failure rate, flood the queue"; margin-left: auto; color: var(--muted); font-size: 0.85rem;
+}
+@media (max-width: 640px) {
+  details.live-controls:not([open]) > summary::after { display: none; }
+  /* the map is small here and the feed sits right under it, so the caption would only repeat it */
+  .map-caption { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .feed li:first-child, .map-caption { animation: none; } }

@@ -40,9 +40,9 @@ function setup(answer: () => HealthResult | "throw" = () => ({ ok: false })) {
 describe("HealthMonitor", () => {
   it("has the three pill texts", () => {
     expect(PILL).toEqual({
-      waking: "Recorded Trace (Waking Live Backend...)",
-      connected: "Live Backend Connected",
-      offline: "Recorded Trace (Live Backend Offline)",
+      waking: "Live server waking up",
+      connected: "Live server connected",
+      offline: "Live server offline",
     });
   });
 
@@ -163,7 +163,7 @@ describe("wake-up start and hint", () => {
 
   it("says how long it has been waking and that the recording plays meanwhile", () => {
     expect(wakeHint("waking", 12_400)).toBe(
-      "Waking the free server (12s). This usually takes under 2 minutes; the recorded trace plays meanwhile.",
+      "Waking the free server (12s), usually under 2 minutes. Live turns on by itself; a recorded run plays meanwhile.",
     );
     expect(wakeHint("waking", -5)).toContain("(0s)");
   });

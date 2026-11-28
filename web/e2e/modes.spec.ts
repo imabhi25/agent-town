@@ -24,7 +24,7 @@ test.describe("backend unreachable", () => {
 
   test("works with no backend: plays a recorded preset and explains the disabled controls", async ({ page }) => {
     await page.goto("/");
-    await expect(pill(page)).toHaveText("Recorded Trace (Waking Live Backend...)");
+    await expect(pill(page)).toHaveText("Live server waking up");
     await expect(page.getByTestId("mode")).toHaveText("Showing: recorded trace");
     // the first preset starts by itself: workers show up from the trace snapshot
     await expect(summary(page)).toContainText("3 workers");
@@ -39,6 +39,9 @@ test.describe("backend unreachable", () => {
     // the free-text box is hidden until /config reports planner=gemini; live-only controls are
     // disabled, with the reason
     await expect(page.getByRole("textbox")).toHaveCount(0);
+    // the live controls are folded away while a recording plays; open them to see why they are off
+    await expect(page.getByRole("button", { name: "Kill worker" })).toBeHidden();
+    await page.locator("details.live-controls > summary").click();
     await expect(page.getByRole("button", { name: "Kill worker" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Live", exact: true })).toBeDisabled();
     await expect(page.getByText(/live backend is waking up/).first()).toBeVisible();
@@ -59,6 +62,7 @@ test.describe("backend unreachable", () => {
     await expect(summary(page)).toContainText("1 awaiting approval");
     // the approval card and the Replay button are there but cannot be clicked on a recording
     await expect(page.getByRole("button", { name: "Approve" })).toBeDisabled();
+    await page.locator("details.live-controls > summary").click();
     await expect(page.getByRole("list").getByRole("button", { name: "Replay" })).toBeDisabled();
     await page.clock.runFor(6700); // approved at 13.2s, replayed at 14.2s, succeeded at 17.2s
     await expect(summary(page)).toContainText("0 dead");
@@ -78,10 +82,10 @@ test.describe("backend unreachable", () => {
     await expect(progress).toHaveText(/^\d+\/40 events/);
   });
 
-  test("goes to 'Live Backend Offline' after 3 minutes without an answer", async ({ page }) => {
+  test("goes to 'Live server offline' after 3 minutes without an answer", async ({ page }) => {
     await page.clock.install();
     await page.goto("/");
-    await expect(pill(page)).toHaveText("Recorded Trace (Waking Live Backend...)");
+    await expect(pill(page)).toHaveText("Live server waking up");
     await expect(page.getByTestId("wake-note")).toContainText("Waking the free server (");
     // Each ping is a real (failed) request, so advance the page clock 5s at a time until the
     // 3 minute wake window has passed.
@@ -93,7 +97,7 @@ test.describe("backend unreachable", () => {
         },
         { intervals: [100], timeout: 25_000 },
       )
-      .toBe("Recorded Trace (Live Backend Offline)");
+      .toBe("Live server offline");
     await expect(page.getByTestId("wake-note")).toContainText("Still trying every 15 seconds");
     await expect(summary(page)).toContainText("workers"); // the recording is still there
   });
@@ -143,9 +147,9 @@ test.describe("backend wakes up", () => {
   test("flips from a recording to the live backend and clears the recorded events", async ({ page }) => {
     const live = await wake(page);
     await page.goto("/");
-    await expect(pill(page)).toHaveText("Recorded Trace (Waking Live Backend...)");
+    await expect(pill(page)).toHaveText("Live server waking up");
     await expect(summary(page)).toContainText("3 workers"); // the recording, while waiting
-    await expect(pill(page)).toHaveText("Live Backend Connected");
+    await expect(pill(page)).toHaveText("Live server connected");
     await live.connected;
     await expect(page.getByTestId("mode")).toHaveText("Showing: live");
     // only the live snapshot's two workers: nothing from the recording is left
@@ -170,7 +174,7 @@ test.describe("backend wakes up", () => {
     const live = await wake(page, { planner: "fixed" });
     await page.goto("/");
     await live.connected;
-    await expect(page.getByTestId("pill")).toHaveText("Live Backend Connected");
+    await expect(page.getByTestId("pill")).toHaveText("Live server connected");
     await page.waitForTimeout(500); // /config has been asked by now
     await expect(page.getByRole("button", { name: "Happy path" })).toBeVisible();
     await expect(page.getByLabel("Your own goal")).toHaveCount(0);
@@ -196,7 +200,7 @@ test.describe("backend wakes up", () => {
     await expect(page.getByTestId("mode")).toHaveText("Showing: live");
     live.close();
     await expect(page.getByTestId("notice")).toContainText("live backend disconnected");
-    await expect(pill(page)).toHaveText("Recorded Trace (Live Backend Offline)");
+    await expect(pill(page)).toHaveText("Live server offline");
     await expect(page.getByTestId("mode")).toHaveText("Showing: recorded trace");
     await expect(summary(page)).toContainText("3 workers");
   });
@@ -205,7 +209,7 @@ test.describe("backend wakes up", () => {
     await wake(page);
     await page.goto("/");
     await page.getByRole("button", { name: "Chaos recovery" }).click();
-    await expect(pill(page)).toHaveText("Live Backend Connected");
+    await expect(pill(page)).toHaveText("Live server connected");
     await expect(page.getByTestId("mode")).toHaveText("Showing: recorded trace");
     await expect(page.getByRole("button", { name: "Live", exact: true })).toBeEnabled();
   });

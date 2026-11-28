@@ -1,8 +1,8 @@
 // Is the live backend awake? A free host sleeps when idle and takes up to ~a minute to wake, so
 // the page starts on a recorded trace and pings GET /healthz in the background.
 //
-//   waking    pinging every 5s for up to 3 minutes ("Recorded Trace (Waking Live Backend...)")
-//   connected the backend answered ("Live Backend Connected")
+//   waking    pinging every 5s for up to 3 minutes ("Live server waking up")
+//   connected the backend answered ("Live server connected")
 //   offline   3 minutes passed without an answer; keep trying every 15s in the background
 //
 // Render's free tier needs anything from ~30s to a couple of minutes to boot a sleeping Docker
@@ -107,9 +107,9 @@ export class HealthMonitor {
 }
 
 export const PILL: Record<HealthState, string> = {
-  waking: "Recorded Trace (Waking Live Backend...)",
-  connected: "Live Backend Connected",
-  offline: "Recorded Trace (Live Backend Offline)",
+  waking: "Live server waking up",
+  connected: "Live server connected",
+  offline: "Live server offline",
 };
 
 /** The line under the pill: what is going on, in words a first-time visitor understands. */
@@ -119,5 +119,5 @@ export function wakeHint(state: HealthState, elapsedMs: number, reason = ""): st
     return reason || "The free server has not answered yet. Still trying every 15 seconds; Live turns on by itself.";
   }
   const s = Math.max(0, Math.floor(elapsedMs / 1000));
-  return `Waking the free server (${s}s). This usually takes under 2 minutes; the recorded trace plays meanwhile.`;
+  return `Waking the free server (${s}s), usually under 2 minutes. Live turns on by itself; a recorded run plays meanwhile.`;
 }

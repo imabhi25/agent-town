@@ -123,15 +123,15 @@ export function App() {
             2D
           </button>
         </div>
-        <span className="muted" data-testid="mode">
+        <span className="showing" data-testid="mode">
           {ui.mode === "live"
             ? store.status === "open"
               ? "Showing: live"
               : "Showing: live (connecting…)"
             : "Showing: recorded trace"}
         </span>
+        <WakeNote ui={ui} />
       </div>
-      <WakeNote ui={ui} />
       {ui.notice && (
         <p className="notice" role="alert" data-testid="notice">
           {ui.notice}
