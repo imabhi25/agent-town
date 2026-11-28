@@ -8,10 +8,11 @@ cycles, retried once if invalid, and replaced by a generic fallback plan if it i
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.budget import DailyCap
 from app.providers.mock_llm import ProviderError
@@ -19,19 +20,46 @@ from app.providers.mock_llm import ProviderError
 log = logging.getLogger("planner")
 
 PLAN_ATTEMPTS = 2  # first try plus one retry
+MAX_ROLE_LENGTH = 24
+MAX_GROUP_LENGTH = 40
+
+
+def _clean_label(value: str | None, limit: int) -> str | None:
+    """A short display label ("researcher " -> "Researcher"); empty or junk becomes None."""
+    if value is None:
+        return None
+    words = re.sub(r"[^A-Za-z0-9 &/-]+", " ", value).split()
+    label = " ".join(w if w.isupper() else w[:1].upper() + w[1:] for w in words)[:limit].strip()
+    return label or None
 
 
 class PlanTask(BaseModel):
-    # No defaults on purpose: the Gemini response_schema marks every field required.
+    # The first five have no defaults on purpose: the response_schema marks them required.
     id: str
     name: str
     description: str
     depends_on: list[str]
     needs_approval: bool
+    # Optional labels from the live planner: who does it (Researcher, Builder, ...) and which
+    # thematic group it belongs to. Presets and the mock leave them empty.
+    role: str | None = None
+    group: str | None = None
+
+    @field_validator("role")
+    @classmethod
+    def _clean_role(cls, v: str | None) -> str | None:
+        return _clean_label(v, MAX_ROLE_LENGTH)
+
+    @field_validator("group")
+    @classmethod
+    def _clean_group(cls, v: str | None) -> str | None:
+        return _clean_label(v, MAX_GROUP_LENGTH)
 
 
 class PlanModel(BaseModel):
-    tasks: list[PlanTask] = Field(min_length=3, max_length=8)  # also tells Gemini the bounds
+    # What any stored plan must satisfy. Presets have 4-5 tasks and the mock 4; the live planner
+    # is asked for 6-10 (LivePlanSchema), but a valid shorter plan beats the generic fallback.
+    tasks: list[PlanTask] = Field(min_length=3, max_length=10)
 
     @model_validator(mode="after")
     def _valid_dag(self) -> "PlanModel":
@@ -68,6 +96,13 @@ def _reject_cycles(tasks: list[PlanTask]) -> None:
             deps.difference_update(ready)
     if remaining:
         raise ValueError(f"dependency cycle among tasks {sorted(remaining)}")
+
+
+class LivePlanSchema(PlanModel):
+    """The response_schema sent to the model: the same shape, with the 6-10 task target the prompt
+    asks for. The reply is validated against PlanModel, so a valid 5-task plan is still kept."""
+
+    tasks: list[PlanTask] = Field(min_length=6, max_length=10)
 
 
 @dataclass
@@ -155,40 +190,98 @@ class MockPlanner:
 
 
 SYSTEM_PROMPT = (
-    "You are a project planner. Break the user's goal into 3 to 8 tasks that form a dependency "
-    "graph. Give each task a short unique id (t1, t2, ...), a name, a one-sentence description, "
-    "the ids of tasks it depends on (it may only depend on other tasks in the plan; at least one "
-    "task must have no dependencies; no cycles) and needs_approval=true only for a step a human "
-    "should confirm before it runs, such as publishing or sending something."
+    "You are the planner for a team of AI agents that work in parallel. Break the user's goal "
+    "into 6 to 10 concrete tasks that form a dependency graph, organised in 3 or 4 thematic "
+    "groups (for example Research, Design, Build, Launch).\n"
+    "Rules:\n"
+    "- Give each task a short unique id (t1, t2, ...), a name of at most 5 words, a "
+    "one-sentence description, and the ids of the tasks it depends on.\n"
+    "- Make work parallel: several tasks should have no dependencies, and tasks in the same "
+    "group should usually not depend on each other. Add a dependency only when a task really "
+    "needs another task's result. At most 6 tasks may run side by side at any point.\n"
+    "- Dependencies may only name other tasks in the plan; at least one task has no "
+    "dependencies; no cycles.\n"
+    "- Set group to the task's thematic group name (1 to 3 words).\n"
+    "- Set role to one clean job title for who does it, such as Researcher, Architect, Builder, "
+    "Designer, Writer, Analyst, Tester, Reviewer or Ops. One or two words, no punctuation.\n"
+    "- End with exactly one final approval gate: a last task (role Reviewer) that depends on "
+    "the tasks that finish the work and has needs_approval=true. Every other task has "
+    "needs_approval=false.\n"
+    "Reply with JSON only."
 )
 
 
+def _json_text(text: str) -> str:
+    """The JSON object in a reply. Structured output is plain JSON, but a model that ignores the
+    MIME type may wrap it in a ```json fence or add a sentence around it."""
+    start, end = text.find("{"), text.rfind("}")
+    return text[start : end + 1] if 0 <= start < end else text
+
+
+# A 400 whose message names one of these means the model rejected the request's *shape* (not the
+# goal): ask again without structured output and rely on the prompt + validation instead.
+_UNSUPPORTED_CONFIG_HINTS = (
+    "json mode",
+    "response_schema",
+    "response schema",
+    "mime",
+    "instruction",
+)
+
+
+def _unsupported_config(e: Exception) -> bool:
+    message = str(getattr(e, "message", "") or e).lower()
+    return getattr(e, "code", None) == 400 and any(h in message for h in _UNSUPPORTED_CONFIG_HINTS)
+
+
 class GeminiPlanner:
-    """Real planner. `client` is a google-genai Client (or a test double with the same shape)."""
+    """Real planner (Gemma 4 by default, any Gemini API model via GEMINI_MODEL). `client` is a
+    google-genai Client (or a test double with the same shape).
+
+    Requests use JSON mode with the Pydantic response_schema and no thinking config (Gemma 4
+    rejects thinking fields). Gemma models get the instructions inside the prompt, since the
+    Gemini API has not always accepted a system instruction for them."""
 
     def __init__(self, client, model: str, cap: DailyCap):
         self.client, self.model, self.cap = client, model, cap
 
-    async def plan(self, prompt: str) -> PlanResult:
-        from google.genai import errors, types
+    def _request(self, prompt: str, structured: bool) -> tuple[str, object]:
+        from google.genai import types
 
+        goal = f"Goal: {prompt}"
+        inline = self.model.startswith("gemma") or not structured
+        contents = f"{SYSTEM_PROMPT}\n\n{goal}" if inline else goal
         config = types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            response_mime_type="application/json",
-            response_schema=PlanModel,
+            system_instruction=None if inline else SYSTEM_PROMPT,
+            response_mime_type="application/json" if structured else None,
+            response_schema=LivePlanSchema if structured else None,
         )
+        return contents, config
+
+    async def plan(self, prompt: str) -> PlanResult:
+        from google.genai import errors
+
+        structured = True
         for attempt in range(1, PLAN_ATTEMPTS + 1):
             if not await self.cap.acquire():
                 raise CapExceeded()
+            contents, config = self._request(prompt, structured)
             try:
                 response = await self.client.aio.models.generate_content(
-                    model=self.model, contents=f"Goal: {prompt}", config=config
+                    model=self.model, contents=contents, config=config
                 )
             except errors.APIError as e:
+                if structured and _unsupported_config(e):
+                    log.warning(
+                        "%s rejected structured output (%s); retrying as text", self.model, e
+                    )
+                    structured = False
+                    continue
                 # Surface as a ProviderError so the job's normal retry rules apply (429/5xx retry).
                 raise ProviderError(int(e.code or 500), f"gemini: {e.message}") from e
             try:
-                return PlanResult(PlanModel.model_validate_json(response.text or ""), "gemini")
+                plan = PlanModel.model_validate_json(_json_text(response.text or ""))
+                return PlanResult(plan, "gemini")
             except (ValidationError, ValueError, json.JSONDecodeError) as e:
                 log.warning("planner attempt %d returned an invalid plan: %s", attempt, e)
         return PlanResult(fallback_plan(prompt), "fallback")

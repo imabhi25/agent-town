@@ -10,7 +10,7 @@ services:
     autoDeploy: true
     envVars:
       - key: LIVE_DEMO
-        value: "true"              # embedded workers, quiet polling, caps, sleep when idle
+        value: "true"              # 6 embedded quiet workers (5s blocking reads, 10s heartbeats), caps, sleep when idle
       - key: AUTO_MIGRATE
         value: "true"              # Neon starts empty: apply migrations/*.sql at startup
       - key: TRUST_FORWARDED_FOR
@@ -25,6 +25,8 @@ services:
         sync: false                # the Vercel origin, e.g. https://agent-town.vercel.app
       - key: GEMINI_API_KEY
         sync: false                # optional: empty = mock planner only
+      - key: GEMINI_MODEL
+        value: "gemma-4-26b-a4b-it" # Gemma 4 plans goals when PLANNER=gemini and a key is set
       - key: GEMINI_DAILY_CAP
         value: "50"
       - key: LIVE_GOALS_DAILY_CAP

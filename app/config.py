@@ -14,10 +14,14 @@ class Settings(BaseSettings):
     # retried once, fallback plan) when a key is set, else the mock planner.
     planner: Literal["fixed", "gemini"] = "fixed"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    # Any Gemini API model id. Gemma 4 (26B MoE, ~4B active) is the default: JSON mode with a
+    # response schema, no thinking config. GEMINI_MODEL=gemini-2.5-flash switches back.
+    gemini_model: str = "gemma-4-26b-a4b-it"
     # Hard daily limit on real Gemini calls (counted in Redis). Over it, the mock planner is used.
     gemini_daily_cap: int = 50
-    worker_count: int = 4
+    # Workers are named worker-1..worker-N (replacements continue the numbering), which the chaos,
+    # fencing and recovery code relies on. 6 by default; up to 8 is comfortable on a laptop.
+    worker_count: int = 6
     # Retry backoff in seconds: delay = uniform(0, min(cap, base * 2**(attempt-1))).
     # Crash recovery: heartbeat_ttl must be shorter than lease_seconds.
     heartbeat_interval: float = 2.0
@@ -33,6 +37,9 @@ class Settings(BaseSettings):
     # in PROGRESS_STEPS steps as job.progress events. Real Gemini calls take their own time.
     task_build_seconds: float = 4.0
     worker_block_ms: int = 500  # XREADGROUP BLOCK; the live profile raises it to save commands
+    # Extra pause after an empty read, doubling up to this many seconds (0 = none). The live
+    # profile uses it: new work (a goal, a published job, a due retry) cuts the pause short.
+    worker_idle_backoff_max: float = 0.0
     # --- protection (step 4) ---
     # Per-IP token bucket on POST /goals: burst, then refill per second.
     goal_rate_capacity: float = 5
@@ -81,17 +88,20 @@ class Settings(BaseSettings):
                 f"lease_seconds ({self.lease_seconds})"
             )
         if self.live_demo:
-            # "Live demo" profile: few, quiet workers so a free Redis (500K commands/month) and a
-            # free Postgres (compute hours) last. Overrides explicit values on purpose: one switch.
+            # "Live demo" profile: quiet workers so a free Redis (500K commands/month) and a free
+            # Postgres (compute hours) last. Overrides explicit values on purpose: one switch.
+            # Idle cost per worker while awake (the app sleeps after 5 idle minutes): a 10s
+            # heartbeat, a recovery check every 30s and one 5s blocking read per ~25s.
             self.embedded_workers = True
             self.flood_max = min(self.flood_max, 100)
             self.load_generator = False  # nobody is watching; it would keep the system awake
-            self.worker_count = 2
+            self.worker_count = 6
             self.heartbeat_interval = 10.0
             self.heartbeat_ttl = 30.0
             self.lease_seconds = 45.0
             self.recovery_interval = 30.0
             self.worker_block_ms = 5000
+            self.worker_idle_backoff_max = 20.0
             if self.heartbeat_ttl >= self.lease_seconds:  # pragma: no cover (constants above)
                 raise ValueError("live profile: heartbeat_ttl must be less than lease_seconds")
         return self

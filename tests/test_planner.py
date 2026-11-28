@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from app.budget import DailyCap
 from app.planner import (
     GeminiPlanner,
+    LivePlanSchema,
     MockPlanner,
     PlanModel,
     build_gemini_planner,
@@ -66,8 +67,8 @@ def test_valid_plan_is_accepted():
     assert plan.tasks[2].needs_approval
 
 
-@pytest.mark.parametrize("count", [0, 2, 9])
-def test_task_count_must_be_3_to_8(count):
+@pytest.mark.parametrize("count", [0, 2, 11])
+def test_task_count_must_be_3_to_10(count):
     tasks = [task(f"t{i}") for i in range(count)]
     with pytest.raises(ValidationError):
         PlanModel.model_validate({"tasks": tasks})
@@ -122,7 +123,7 @@ async def test_gemini_valid_plan(cap):
     (call,) = client.calls
     # The request asks for JSON constrained by the Pydantic schema.
     assert call["config"].response_mime_type == "application/json"
-    assert call["config"].response_schema is PlanModel
+    assert call["config"].response_schema is LivePlanSchema
 
 
 async def test_invalid_json_retries_once_then_succeeds(cap):
@@ -199,3 +200,110 @@ async def test_no_api_key_uses_mock(redis):
     assert build_gemini_planner(redis, "", "m", 50) is None  # no client is even created
     result = await make_plan("goal", None)
     assert result.source == "mock"
+
+
+# --- Gemma 4 (the default model) ----------------------------------------------------------------
+
+
+def rich_task(id_, deps=None, approval=False, role="Builder", group="Build") -> dict:
+    return {**task(id_, deps, approval), "role": role, "group": group}
+
+
+RICH = plan_json(
+    rich_task("t1", role="Researcher", group="Research"),
+    rich_task("t2", role="Analyst", group="Research"),
+    rich_task("t3", ["t1"], role="Architect", group="Design"),
+    rich_task("t4", ["t1"], role="Designer", group="Design"),
+    rich_task("t5", ["t3"]),
+    rich_task("t6", ["t3", "t4"]),
+    rich_task("t7", ["t5", "t6"], role="Tester", group="Launch"),
+    rich_task("t8", ["t2", "t7"], approval=True, role="Reviewer", group="Launch"),
+)
+
+
+def test_default_model_is_gemma_4():
+    from app.config import Settings
+
+    assert Settings().gemini_model == "gemma-4-26b-a4b-it"
+    assert Settings(gemini_model="gemini-2.5-flash").gemini_model == "gemini-2.5-flash"
+
+
+async def test_gemma_request_is_json_mode_with_schema_and_no_thinking_config(cap):
+    client = FakeClient(RICH)
+    result = await GeminiPlanner(client, "gemma-4-26b-a4b-it", cap).plan("launch an app")
+    assert result.source == "gemini" and len(result.plan.tasks) == 8
+    (call,) = client.calls
+    config = call["config"]
+    assert call["model"] == "gemma-4-26b-a4b-it"
+    assert config.response_mime_type == "application/json"
+    assert config.response_schema is LivePlanSchema
+    assert config.thinking_config is None  # Gemma 4 rejects thinking fields
+    # Gemma gets the instructions inside the prompt rather than as a system instruction.
+    assert config.system_instruction is None
+    assert "6 to 10" in call["contents"] and call["contents"].endswith("Goal: launch an app")
+
+
+async def test_gemini_models_keep_the_system_instruction(cap):
+    client = FakeClient(VALID)
+    await GeminiPlanner(client, "gemini-2.5-flash", cap).plan("goal")
+    (call,) = client.calls
+    assert "6 to 10" in call["config"].system_instruction and call["contents"] == "Goal: goal"
+
+
+async def test_roles_and_groups_are_kept_and_cleaned(cap):
+    messy = json.loads(RICH)
+    messy["tasks"][0]["role"] = "  lead researcher!! "
+    messy["tasks"][1]["role"] = "   "
+    messy["tasks"][2]["role"] = None
+    result = await GeminiPlanner(FakeClient(json.dumps(messy)), "gemma-4", cap).plan("g")
+    roles = [t.role for t in result.plan.tasks]
+    assert roles[:3] == ["Lead Researcher", None, None]
+    assert roles[-1] == "Reviewer" and result.plan.tasks[-1].group == "Launch"
+    assert result.plan.tasks[-1].needs_approval
+
+
+async def test_fenced_json_reply_is_accepted(cap):
+    client = FakeClient(f"Here is the plan:\n```json\n{RICH}\n```")
+    result = await GeminiPlanner(client, "gemma-4-26b-a4b-it", cap).plan("g")
+    assert result.source == "gemini" and len(client.calls) == 1
+
+
+async def test_rejected_json_mode_retries_once_as_plain_text(cap):
+    err = errors.APIError(
+        400,
+        {
+            "error": {
+                "message": "JSON mode is not enabled for this model",
+                "status": "INVALID_ARGUMENT",
+            }
+        },
+    )
+    client = FakeClient(err, RICH)
+    result = await GeminiPlanner(client, "gemma-4-26b-a4b-it", cap).plan("g")
+    assert result.source == "gemini" and len(client.calls) == 2
+    second = client.calls[1]["config"]
+    assert second.response_mime_type is None and second.response_schema is None
+    assert "Reply with JSON only" in client.calls[1]["contents"]
+
+
+async def test_other_400s_are_not_retried(cap):
+    err = errors.APIError(400, {"error": {"message": "bad goal", "status": "INVALID_ARGUMENT"}})
+    client = FakeClient(err)
+    with pytest.raises(ProviderError) as exc:
+        await GeminiPlanner(client, "gemma-4-26b-a4b-it", cap).plan("g")
+    assert exc.value.status == 400 and len(client.calls) == 1
+
+
+def test_live_schema_asks_for_6_to_10_but_plans_of_3_to_10_are_kept():
+    tasks = [task(f"t{i}") for i in range(10)]
+    assert len(LivePlanSchema.model_validate({"tasks": tasks}).tasks) == 10
+    with pytest.raises(ValidationError):
+        LivePlanSchema.model_validate({"tasks": tasks[:5]})
+    assert len(PlanModel.model_validate({"tasks": tasks[:5]}).tasks) == 5
+
+
+def test_presets_and_mock_have_no_labels():
+    from app.planner import PRESET_IDS, fixed_plan
+
+    for preset in PRESET_IDS:
+        assert all(t.role is None and t.group is None for t in fixed_plan(preset).tasks)

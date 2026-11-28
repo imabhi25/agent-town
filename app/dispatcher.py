@@ -69,6 +69,8 @@ async def run_dispatcher(
         except Exception:
             log.exception("dispatcher cycle failed; retrying")
             published = 0
+        if published and gate is not None:
+            gate.nudge()  # idle workers may be in a long back-off sleep: let them read now
         if published == 0:
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=interval)
