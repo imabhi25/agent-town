@@ -128,7 +128,11 @@ def run(variant: str, jar: Path) -> dict:
     trace = RESULTS / f"{variant}.trace.txt"
     if result["outcome"] not in ("ok", "tlc-error"):
         start = output.find("Error:")
-        trace.write_text(output[start:].split("\nFinished checking")[0].rstrip() + "\n")
+        body = output[start:].split("\nFinished checking")[0]
+        # The JVM echoes JAVA_TOOL_OPTIONS / _JAVA_OPTIONS (local proxy settings) into stderr;
+        # they say nothing about the model and do not belong in a committed trace.
+        body = "\n".join(x for x in body.splitlines() if not x.startswith("Picked up "))
+        trace.write_text(body.rstrip() + "\n")
     else:
         trace.unlink(missing_ok=True)
         if result["outcome"] == "tlc-error":
