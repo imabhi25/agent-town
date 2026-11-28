@@ -105,13 +105,14 @@ async def test_progress_is_only_recorded_while_the_worker_owns_the_running_job(p
     from app.worker import _progress_reporter
 
     job_id = await pool.fetchval(
-        "INSERT INTO jobs (type, payload, status, locked_by) "
-        "VALUES ('task', '{}'::jsonb, 'running', 'w1') RETURNING id"
+        "INSERT INTO jobs (type, payload, status, locked_by, fence) "
+        "VALUES ('task', '{}'::jsonb, 'running', 'w1', 2) RETURNING id"
     )
-    await _progress_reporter(pool, job_id, "w1")(25)
-    await _progress_reporter(pool, job_id, "w2")(50)  # not the owner
+    await _progress_reporter(pool, job_id, "w1", 2)(25)
+    await _progress_reporter(pool, job_id, "w2", 2)(50)  # not the owner
+    await _progress_reporter(pool, job_id, "w1", 1)(50)  # an older attempt of the same worker
     await pool.execute("UPDATE jobs SET status = 'succeeded' WHERE id = $1", job_id)
-    await _progress_reporter(pool, job_id, "w1")(75)  # finished
+    await _progress_reporter(pool, job_id, "w1", 2)(75)  # finished
     rows = await pool.fetch("SELECT payload FROM events WHERE type = 'job.progress'")
     import json as _json
 

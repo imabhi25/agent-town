@@ -54,10 +54,28 @@ daily caps keep it inside the free limits."
 - *Walk me through one bug the model found.* The retry mover did XADD, then ZREM. In between, a
   worker can take the new message, fail again, and ZADD a later score; the ZREM then deleted the
   new entry and the job sat in `retrying` forever. Fix: remove only if the score is unchanged (Lua).
-- *What is a lock token / fencing token here?* Each worker start gets a random token, put in its
+- *What is the lock token?* Each worker start gets a random token, put in its
   heartbeat and on the job it locks. "Someone is running this job" now means "the heartbeat of the
   holder carries the token that took the lock", so a restarted worker with the same name no longer
-  looks like it still owns its old job.
+  looks like it still owns its old job. It names an incarnation; it is not a fencing token.
+- *A worker stalls past its lease, another takes over, the first wakes up. What happens?* Every
+  claim bumps `jobs.fence` and returns it. The stalled worker's complete, retry or bury carries its
+  old value, so the `UPDATE ... AND fence = $n` matches nothing and it writes nothing. It also does
+  not XACK, because the new holder is working from the same message (XAUTOCLAIM keeps the id); if
+  it acked and the new holder crashed, the job would be lost. TLC finds that in 11 steps.
+- *Does fencing cost anything?* Liveness, in one corner case the model checker found: if heartbeats
+  never come back, workers keep taking a job from each other and fencing each other out, and no
+  attempt commits. Without the fence that case finished only because a superseded attempt wrote.
+  I kept safety and made the assumption explicit (heartbeats eventually return), like any system
+  that needs an eventually accurate failure detector.
+- *Why not use `attempts` as the token?* A DLQ replay resets it to 0, so a replayed job's first
+  claim would get attempt 1 again, the same number a worker from before the replay may still hold.
+  A fencing token must never go back.
+- *So can a customer be charged twice?* Not by a tool that honours the headers the worker sends:
+  `Idempotency-Key` is the job id, the same for every attempt, so a takeover that repeats a call
+  that already went through gets the first answer back; `X-Fencing-Token` lets the service refuse a
+  call from a superseded attempt. `FencedLedger` in `app/fencing.py` is that receiving side. A tool
+  that ignores both can still be called twice; at-least-once is all the engine itself promises.
 - *Safety vs liveness?* Safety: nothing bad happens (no duplicate output, no lost job), checked in
   every state. Liveness: something good eventually happens (the goal finishes), checked over
   infinite behaviours, and it needs a fairness assumption (components keep stepping, faults stop).

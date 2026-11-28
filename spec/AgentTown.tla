@@ -39,6 +39,16 @@
 (*                    (the code before this spec existed); a worker that  *)
 (*                    restarts under the same name is then mistaken for   *)
 (*                    the one that holds the job                          *)
+(*   Fencing=FALSE    a worker's writes are not conditional on its fencing *)
+(*                    token (jobs.fence; modelled as pc.stale, see below): *)
+(*                    a worker whose heartbeat lapsed                      *)
+(*                    while it ran, and whose job was taken over, still    *)
+(*                    writes when it carries on                            *)
+(*   AckWhenFenced    a worker whose write was refused by the fence XACKs  *)
+(*                    anyway (the message may be the one the new holder    *)
+(*                    is working from)                                     *)
+(*   BeatFairness=FALSE  drop the assumption that a running worker's       *)
+(*                    heartbeat eventually comes back (see Fairness)       *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -48,7 +58,8 @@ CONSTANTS
     Deps,               \* Deps[t] = the tasks t depends on
     MaxFaults,          \* crashes + heartbeat lapses, in total
     MaxProviderErrors,  \* provider errors, in total (each leads to a retry)
-    AckBeforeCommit, GoalLock, ConditionalZrem, LockToken   \* see the header
+    AckBeforeCommit, GoalLock, ConditionalZrem, LockToken,  \* see the header
+    Fencing, AckWhenFenced, BeatFairness
 
 None == "none"
 
@@ -57,6 +68,7 @@ VARIABLES
     jobStatus,    \* jobs.status:     none (no job yet) | queued | running | retrying | succeeded
     lockedBy,     \* jobs.locked_by (worker name)
     lockTok,      \* jobs.lock_token: the incarnation of that worker that took the lock
+    staleWrite,   \* history: some attempt wrote to its job after a newer claim superseded it
     token,        \* per worker: its current incarnation (new on every start)
     outputs,      \* number of job_outputs rows per job (job id = task id here)
     outbox,       \* jobs whose outbox row is not yet marked published
@@ -64,22 +76,23 @@ VARIABLES
                   \* message does not matter: XAUTOCLAIM can move it to any worker)
     delayed,      \* the delayed sorted set: delayed[j] = 0 (absent) or the version of its score
     zver,         \* a fresh score per ZADD (stands for time.time() + delay)
-    pc,           \* per worker: where it is in handle_message
+    pc,           \* per worker: where it is in handle_message; .stale = a newer claim of its
+                  \* job happened since its own (see "Fencing" below)
     hb,           \* its heartbeat key exists
     disp,         \* the dispatcher has XADDed this job but not committed "published" yet
     mover,        \* the mover has XADDed [job, ver] but not done the ZREM yet
     faults, perrs
 
-vars == <<taskStatus, jobStatus, lockedBy, lockTok, outputs, outbox, msgs, delayed, zver,
-          pc, hb, token, disp, mover, faults, perrs>>
+vars == <<taskStatus, jobStatus, lockedBy, lockTok, staleWrite, outputs, outbox, msgs,
+          delayed, zver, pc, hb, token, disp, mover, faults, perrs>>
 
 \* token only changes on Crash, so it rides along with the Postgres variables in UNCHANGED.
-dbVars == <<taskStatus, jobStatus, lockedBy, lockTok, outputs, outbox, token>>
+dbVars == <<taskStatus, jobStatus, lockedBy, lockTok, staleWrite, outputs, outbox, token>>
 
 \* Enough room for every XADD the fault and error budgets allow; checked by BoundedStream.
 MaxMsgs == Cardinality(Tasks) + 2 * MaxFaults + 2 * MaxProviderErrors
 
-Idle == [step |-> "idle", msg |-> 0, seen |-> {}]
+Idle == [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE]
 NoMove == [job |-> None, ver |-> 0]
 
 Init ==
@@ -87,6 +100,7 @@ Init ==
     /\ jobStatus  = [t \in Tasks |-> IF Deps[t] = {} THEN "queued" ELSE "none"]
     /\ lockedBy   = [t \in Tasks |-> None]
     /\ lockTok    = [t \in Tasks |-> 0]
+    /\ staleWrite = FALSE
     /\ token      = [w \in Workers |-> 1]
     /\ outputs    = [t \in Tasks |-> 0]
     /\ outbox     = {t \in Tasks : Deps[t] = {}}
@@ -104,6 +118,21 @@ NewMsg(j) == [job |-> j, delivered |-> FALSE, acked |-> FALSE]
 JobOf(w)  == msgs[pc[w].msg].job
 Go(w, step) == pc' = [pc EXCEPT ![w] = [@ EXCEPT !.step = step]]
 
+(* Fencing. The code keeps a counter, jobs.fence, that every claim increments; a worker keeps the *)
+(* value its claim returned, and a write is refused when the two differ. The two differ exactly   *)
+(* when the job has been claimed again since this worker's claim, so the model keeps that fact   *)
+(* instead of the numbers: a claim of job j marks every OTHER worker that is past its own claim   *)
+(* of j as stale. Same behaviours, far fewer states (counters would make every claim count a new  *)
+(* state).                                                                                        *)
+Claimed(v) == pc[v].step \notin {"idle", "claim"}
+
+\* w has claimed job j: go to `step`; every other worker in the middle of job j is now superseded.
+GoClaimed(w, j, step) ==
+    pc' = [v \in Workers |->
+             IF v = w THEN [pc[w] EXCEPT !.step = step, !.stale = FALSE]
+             ELSE IF Claimed(v) /\ JobOf(v) = j THEN [pc[v] EXCEPT !.stale = TRUE]
+             ELSE pc[v]]
+
 (*************************** outbox dispatcher ****************************)
 DispatchXadd ==
     /\ disp = None
@@ -116,8 +145,8 @@ DispatchCommit ==       \* UPDATE outbox SET published_at = now(); COMMIT
     /\ disp # None
     /\ outbox' = outbox \ {disp}
     /\ disp' = None
-    /\ UNCHANGED <<taskStatus, jobStatus, lockedBy, lockTok, outputs, token, msgs, delayed,
-                   zver, pc, hb, mover, faults, perrs>>
+    /\ UNCHANGED <<taskStatus, jobStatus, lockedBy, lockTok, staleWrite, outputs, token,
+                   msgs, delayed, zver, pc, hb, mover, faults, perrs>>
 
 DispatcherCrash ==      \* the open transaction rolls back; the row stays unpublished
     /\ disp # None /\ faults < MaxFaults
@@ -149,7 +178,7 @@ MoverCrash ==
 (******************************** workers *********************************)
 Deliver(w, i) ==
     /\ msgs' = [msgs EXCEPT ![i].delivered = TRUE]
-    /\ pc' = [pc EXCEPT ![w] = [step |-> "claim", msg |-> i, seen |-> {}]]
+    /\ pc' = [pc EXCEPT ![w] = [step |-> "claim", msg |-> i, seen |-> {}, stale |-> FALSE]]
     /\ UNCHANGED <<dbVars, delayed, zver, hb, disp, mover, faults, perrs>>
 
 Read(w, i) ==           \* XREADGROUP GROUP workers w STREAMS jobs >
@@ -191,20 +220,21 @@ Claim(w) ==
             /\ msgs' = IF AckBeforeCommit
                        THEN [msgs EXCEPT ![pc[w].msg].acked = TRUE]
                        ELSE msgs
-            /\ \/ /\ Go(w, IF GoalLock THEN "complete" ELSE "read")   \* the call succeeded
-                  /\ perrs' = perrs
+            /\ \/ /\ GoClaimed(w, j, IF GoalLock THEN "complete" ELSE "read")
+                  /\ perrs' = perrs                                     \* the call succeeded
                \/ /\ perrs < MaxProviderErrors                          \* retryable error
-                  /\ Go(w, "retry")
+                  /\ GoClaimed(w, j, "retry")
                   /\ perrs' = perrs + 1
-            /\ UNCHANGED <<taskStatus, outputs, outbox, token>>
+            /\ UNCHANGED <<taskStatus, outputs, outbox, token, staleWrite>>
     /\ UNCHANGED <<delayed, zver, hb, disp, mover, faults>>
 
 \* What finishing job j does to the goal, given which tasks the transaction SEES as succeeded:
 \* every still-pending task whose dependencies all look succeeded gets its job and outbox row.
 Ready(seen) == {t \in Tasks : taskStatus[t] = "pending" /\ Deps[t] \subseteq seen}
 
-Finish(j, seen) ==
+Finish(w, j, seen) ==
     LET q == Ready(seen \cup {j}) IN
+    /\ staleWrite' = (staleWrite \/ pc[w].stale)
     /\ outputs'    = [outputs EXCEPT ![j] = @ + 1]
     /\ taskStatus' = [t \in Tasks |-> IF t = j THEN "succeeded"
                                       ELSE IF t \in q THEN "queued" ELSE taskStatus[t]]
@@ -215,14 +245,23 @@ Finish(j, seen) ==
 
 Succeeded == {t \in Tasks : taskStatus[t] = "succeeded"}
 
+\* With fencing, a write whose token is no longer the job's current one matches nothing.
+FencedOut(w) == Fencing /\ pc[w].stale
+
+\* The write matched nothing because a newer attempt holds the job (_fenced_out): write nothing,
+\* and do not XACK, unless the broken variant says so.
+Refused(w) ==
+    /\ IF AckWhenFenced THEN Go(w, "ack") ELSE pc' = [pc EXCEPT ![w] = Idle]
+    /\ UNCHANGED dbVars
+
 \* _complete with the goal lock: one transaction that sees every committed sibling.
 Complete(w) ==
     LET j == JobOf(w) IN
     /\ pc[w].step = "complete"
     /\ IF jobStatus[j] = "succeeded"           \* WHERE status != 'succeeded' matched nothing
-       THEN UNCHANGED dbVars
-       ELSE Finish(j, Succeeded)
-    /\ Go(w, "ack")
+       THEN UNCHANGED dbVars /\ Go(w, "ack")
+       ELSE IF FencedOut(w) THEN Refused(w)
+       ELSE Finish(w, j, Succeeded) /\ Go(w, "ack")
     /\ UNCHANGED <<msgs, delayed, zver, hb, disp, mover, faults, perrs>>
 
 \* Without the goal lock the transaction reads its siblings (SELECT ... FROM tasks) and commits
@@ -235,8 +274,9 @@ CompleteRead(w) ==
 CompleteCommit(w) ==
     LET j == JobOf(w) IN
     /\ pc[w].step = "commit"
-    /\ IF jobStatus[j] = "succeeded" THEN UNCHANGED dbVars ELSE Finish(j, pc[w].seen)
-    /\ Go(w, "ack")
+    /\ IF jobStatus[j] = "succeeded" THEN UNCHANGED dbVars /\ Go(w, "ack")
+       ELSE IF FencedOut(w) THEN Refused(w)
+       ELSE Finish(w, j, pc[w].seen) /\ Go(w, "ack")
     /\ UNCHANGED <<msgs, delayed, zver, hb, disp, mover, faults, perrs>>
 
 ScheduleRetry(w) ==     \* _schedule_retry: UPDATE ... SET status = 'retrying' (guarded)
@@ -244,7 +284,9 @@ ScheduleRetry(w) ==     \* _schedule_retry: UPDATE ... SET status = 'retrying' (
     /\ pc[w].step = "retry"
     /\ IF jobStatus[j] = "succeeded"
        THEN /\ Go(w, "ack") /\ UNCHANGED dbVars
+       ELSE IF FencedOut(w) THEN Refused(w)
        ELSE /\ jobStatus' = [jobStatus EXCEPT ![j] = "retrying"]
+            /\ staleWrite' = (staleWrite \/ pc[w].stale)
             /\ Go(w, "zadd")
             /\ UNCHANGED <<taskStatus, lockedBy, lockTok, outputs, outbox, token>>
     /\ UNCHANGED <<msgs, delayed, zver, hb, disp, mover, faults, perrs>>
@@ -272,7 +314,7 @@ Crash(w) ==             \* SIGKILL, and the process manager starts it again unde
     /\ hb' = [hb EXCEPT ![w] = TRUE]
     /\ token' = [token EXCEPT ![w] = @ + 1]
     /\ faults' = faults + 1
-    /\ UNCHANGED <<taskStatus, jobStatus, lockedBy, lockTok, outputs, outbox,
+    /\ UNCHANGED <<taskStatus, jobStatus, lockedBy, lockTok, staleWrite, outputs, outbox,
                    msgs, delayed, zver, disp, mover, perrs>>
 
 HeartbeatLapse(w) ==    \* the key expires although the process is still running
@@ -314,10 +356,18 @@ Next ==
 
 \* Every correct component keeps taking steps: a worker that can do something eventually does
 \* something, and so do the dispatcher and the mover. Faults are allowed, never required.
+\* BeatFairness: a running worker's heartbeat eventually comes back (its heartbeat is a separate
+\* task). Fencing needs this for liveness: if heartbeats stayed down for ever, every worker would
+\* look dead to every other, each would take the job over from the last one and fence it out,
+\* and no attempt would ever get to commit (the no_beat_fairness variant). Without fencing the
+\* goal still finished in that case, but only because a superseded attempt was allowed to write.
+\* Real clocks make it unlikely (a takeover needs a full lease of silence), but not impossible
+\* when a call runs longer than the lease.
 Fairness ==
     /\ \A w \in Workers : WF_vars(WorkerStep(w))
     /\ WF_vars(DispatchXadd \/ DispatchCommit)
     /\ WF_vars(MoverXadd \/ MoverZrem)
+    /\ IF BeatFairness THEN \A w \in Workers : WF_vars(Beat(w)) ELSE TRUE
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -354,6 +404,11 @@ NoStuckTask ==
     \A t \in Tasks : taskStatus[t] = "pending" => \E d \in Deps[t] : taskStatus[d] # "succeeded"
 
 BoundedStream == Len(msgs) <= MaxMsgs
+
+\* No stale write: once a newer claim has taken a job over, the attempt it superseded never
+\* changes the job again (no result, no retry). Postgres refuses the write; the worker that was
+\* refused leaves the message to the new holder.
+NoStaleWrite == ~staleWrite
 
 \* Liveness: whatever the faults (within the budgets), the goal finishes.
 GoalFinishes == <>(\A t \in Tasks : jobStatus[t] = "succeeded")

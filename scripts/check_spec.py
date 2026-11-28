@@ -52,6 +52,12 @@ VARIANTS = {
         '"Busy" = a worker with that name is alive (no lock token)',
         "liveness",
     ),
+    "no_fence": ("Writes are not conditional on the fencing token", "NoStaleWrite"),
+    "fenced_ack": ("A worker refused by the fence XACKs anyway", "NoLostJob"),
+    "no_beat_fairness": (
+        "Heartbeats may stay down for ever (no fairness on Beat)",
+        "liveness",
+    ),
 }
 # The two variants that were the real code before the model found the bugs.
 FOUND_BUGS = {"plain_zrem", "name_only_heartbeat"}
@@ -122,7 +128,11 @@ def run(variant: str, jar: Path) -> dict:
     trace = RESULTS / f"{variant}.trace.txt"
     if result["outcome"] not in ("ok", "tlc-error"):
         start = output.find("Error:")
-        trace.write_text(output[start:].split("\nFinished checking")[0].rstrip() + "\n")
+        body = output[start:].split("\nFinished checking")[0]
+        # The JVM echoes JAVA_TOOL_OPTIONS / _JAVA_OPTIONS (local proxy settings) into stderr;
+        # they say nothing about the model and do not belong in a committed trace.
+        body = "\n".join(x for x in body.splitlines() if not x.startswith("Picked up "))
+        trace.write_text(body.rstrip() + "\n")
     else:
         trace.unlink(missing_ok=True)
         if result["outcome"] == "tlc-error":
