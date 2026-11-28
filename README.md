@@ -120,7 +120,7 @@ model cannot pass trivially.
 | `ack_before_commit` | XACK when the job is claimed, before the commit | 1 / 0 | violates `NoLostJob`, 6-step trace ([trace](results/spec/ack_before_commit.trace.txt)) |
 | `no_goal_lock` | Finish a task without locking the goal row | 0 / 0 | violates `NoStuckTask`, 12-step trace ([trace](results/spec/no_goal_lock.trace.txt)) |
 | `plain_zrem` | Retry mover removes the delayed entry with a plain ZREM **(the code before the model found it; fixed)** | 0 / 2 | violates `NoLostJob`, 15-step trace ([trace](results/spec/plain_zrem.trace.txt)) |
-| `name_only_heartbeat` | "Busy" = a worker with that name is alive (no lock token) **(the code before the model found it; fixed)** | 2 / 0 | violates liveness (`GoalFinishes`), 15-step trace ([trace](results/spec/name_only_heartbeat.trace.txt)) |
+| `name_only_heartbeat` | "Busy" = a worker with that name is alive (no lock token) **(the code before the model found it; fixed)** | 2 / 0 | violates liveness (`GoalFinishes`), 14-step trace ([trace](results/spec/name_only_heartbeat.trace.txt)) |
 <!-- SPEC:END -->
 
 **What it found.** (1) The retry mover did `XADD` then a plain `ZREM`. A worker that failed again
