@@ -358,3 +358,23 @@ one material that lights when the task succeeds, a steep gable roof, a chimney a
 - *Restarted-worker livelock.* "Busy" meant "a worker with that name has a heartbeat", and names are reused after a restart. A restarted worker looked like it was still running its old job, so other workers left that job alone. Fix: a lock token per worker start, carried by the heartbeat and stored on the job (`jobs.lock_token`). A job counts as busy only when the tokens match. This is a fencing-token idea. Rows locked before the migration fall back to the name check.
 
 **Why liveness needed fairness.** "Every goal finishes" can only hold if correct components keep taking steps and faults stop at some point. The spec states this as weak fairness on every non-fault action and a fixed fault budget. The livelock above is exactly a behaviour where every component keeps stepping and the goal still never finishes, which is why it counts as a bug and not as bad luck.
+
+## Full-stack end-to-end tests
+The existing Playwright tests play the server themselves (a mocked WebSocket), which is fast and
+lets them test exact UI states, but it cannot catch a break between the page and the engine: a
+renamed event field, a CORS mistake, a recovery bug. `web/e2e-fullstack/` runs the built page
+against the real API, workers, Postgres and Redis, with nothing intercepted.
+- **Assert on the backend, not the pixels.** The browser drives the UI (type a goal, approve, kill a
+  worker, flood); the test then reads `GET /goals/{id}` and `GET /state` to check that every task
+  really succeeded, the killed worker's job was reclaimed by another worker, and no job is dead or
+  still queued. The map is checked only through its text summary.
+- **Prove the test can fail.** With `RECOVERY_INTERVAL=1000` (recovery effectively off) the crash
+  test fails at the "reclaimed by another worker" step, so it is testing recovery, not timing luck.
+- **Offline and free.** `PLANNER=gemini` with no key uses the mock planner; the mock LLM runs every
+  task. No secret is needed in CI.
+- **Short timings, same rule.** Lease 2.5 s, heartbeat TTL 1.5 s (still shorter than the lease, which
+  a unit test checks), so recovery takes seconds instead of 15 s.
+- **A clean start, safely.** `scripts/e2e_backend.py` truncates the tables and flushes Redis before
+  starting, and refuses any host that is not localhost, so a stray `DATABASE_URL` cannot wipe Neon.
+- **Separate config and job.** Different port (4174) and build folder so both Playwright suites can
+  run on one machine, and a separate CI job so a failure says which layer broke.

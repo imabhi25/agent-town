@@ -1,5 +1,7 @@
 # Agent Town
 
+[![CI](https://github.com/imabhi25/agent-town/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/imabhi25/agent-town/actions/workflows/ci.yml)
+
 A distributed job engine you can watch: a goal is planned into a task graph, and worker processes
 run it through Redis Streams with retries, a dead-letter queue, crash recovery and approval gates.
 Every move on the live city map is a real event from the backend.
@@ -202,7 +204,13 @@ Frontend:
 cd web && npm ci
 npm run dev                  # http://localhost:5173, talks to http://localhost:8000
 npm test && npm run e2e      # unit/component tests, Playwright against a mock WebSocket
+npm run e2e:fullstack        # Playwright against the real backend (wipes the local DB!)
 ```
+`e2e:fullstack` starts the real API with embedded workers (`scripts/e2e_backend.py`: mock planner,
+short leases) and the built page, then drives a typed goal through planning, workers and approval,
+kills a worker mid-job and waits for another worker to reclaim it, and floods mock jobs. Each test
+checks the result through the API (`GET /goals/{id}`, `GET /state`), not only on the map. CI runs it
+on every PR next to pytest, the chaos campaign and the mocked-socket Playwright tests.
 Other tools:
 ```bash
 python scripts/demo_chaos.py --reset --jobs 500      # kill workers mid-job, check every job ends with one stored result
