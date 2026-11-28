@@ -58,8 +58,9 @@ jobs:
 
   chaos:
     # Small chaos campaign with real crashes: worker and dispatcher processes killed with SIGKILL,
-    # Redis killed and restarted. Fails if a correct run loses or duplicates anything, or if the
-    # checker misses the deliberately broken worker (XACK before commit).
+    # Redis killed and restarted, with and without its data (a higher wipe rate than the full
+    # campaign, so every CI run sees some). Fails if a correct run loses or duplicates anything,
+    # or if the checker misses the deliberately broken worker (XACK before commit).
     runs-on: ubuntu-latest
     env:
       CI: "true"
@@ -91,7 +92,7 @@ jobs:
             PGPASSWORD=agent psql -v ON_ERROR_STOP=1 -h localhost -U agent -d agent_town -f "$f"
           done
       - name: Chaos campaign (3 correct runs, 2 broken runs)
-        run: python scripts/chaos_campaign.py --reset --runs 3 --unsafe-runs 2 --jobs 150 --out ci-chaos.jsonl
+        run: python scripts/chaos_campaign.py --reset --runs 3 --unsafe-runs 2 --jobs 150 --p-wipe 0.08 --out ci-chaos.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:

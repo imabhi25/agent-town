@@ -9,7 +9,8 @@ Each run:
   2. submits --jobs mock jobs through the outbox (as POST /jobs does)
   3. starts --workers worker PROCESSES and one dispatcher process (app/chaos_proc.py)
   4. injects faults until every job is finished (or progress stops): kill -9 of a worker (mostly
-     one that is mid-job), kill -9 of the dispatcher, kill -9 of Redis followed by a restart
+     one that is mid-job), kill -9 of the dispatcher, kill -9 of Redis followed by a restart, and
+     kill -9 of Redis with its data files deleted, so it restarts empty (a "wipe")
   5. stops injecting, lets the survivors drain, kills everything
   6. runs app/checker.py on Postgres and appends one JSON line to --out
 
@@ -95,6 +96,17 @@ class RedisServer:
             self.proc.send_signal(signal.SIGKILL)
             self.proc.wait()
 
+    def wipe(self) -> None:
+        """Kill -9 and delete every data file, so the next start() comes up EMPTY: the stream,
+        the consumer group with its pending entries, the delayed set and the heartbeats are gone.
+        This is what a free-tier reset, a FLUSHALL or a lost disk does."""
+        self.kill()
+        for f in Path(self.dir).iterdir():
+            if f.is_dir():
+                shutil.rmtree(f)
+            else:
+                f.unlink()
+
     def cleanup(self) -> None:
         self.kill()
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -106,6 +118,7 @@ class Faults:
     worker_kills_mid_job: int = 0
     dispatcher_kills: int = 0
     redis_restarts: int = 0
+    redis_wipes: int = 0  # Redis killed and restarted with ALL its data deleted
 
 
 @dataclass
@@ -191,6 +204,10 @@ async def run_once(
     seed: int,
 ) -> RunResult:
     rng = random.Random(seed)
+    # No wipes in unsafe runs: after a wipe, reconcile re-enqueues every in-flight job, which
+    # also repairs the jobs the XACK-before-commit bug dropped and so hides the bug from the
+    # checker (the first campaign with wipes caught it in only 7 of 10 runs).
+    p_wipe = 0.0 if unsafe else args.p_wipe
     await pool.execute(TABLES)
     redis_srv = RedisServer(args.redis_port)
     redis_srv.start()
@@ -230,13 +247,19 @@ async def run_once(
             await asyncio.sleep(rng.uniform(*args.kill_every))
 
             roll = rng.random()
-            if roll < args.p_redis:
+            if roll < p_wipe:
+                redis_srv.wipe()  # kill -9 Redis AND delete its data: it restarts empty
+                await asyncio.sleep(rng.uniform(0.2, 1.0))
+                redis_srv.start()
+                await redis_srv.wait_ready()
+                faults.redis_wipes += 1
+            elif roll < p_wipe + args.p_redis:
                 redis_srv.kill()  # kill -9 Redis; every client connection drops
                 await asyncio.sleep(rng.uniform(0.2, 1.0))
                 redis_srv.start()
                 await redis_srv.wait_ready()
                 faults.redis_restarts += 1
-            elif roll < args.p_redis + args.p_dispatcher:
+            elif roll < p_wipe + args.p_redis + args.p_dispatcher:
                 procs.kill_dispatcher()
                 procs.start_dispatcher()
                 faults.dispatcher_kills += 1
@@ -300,7 +323,7 @@ def line(r: RunResult) -> str:
         f"run {r.run:>2} {r.mode:<6} jobs={r.jobs} succeeded={r.succeeded} dead={r.dead} "
         f"kills={f.worker_kills} (mid-job {f.worker_kills_mid_job}) "
         f"dispatcher={f.dispatcher_kills} "
-        f"redis={f.redis_restarts} redelivered={r.redelivered_jobs} "
+        f"redis={f.redis_restarts} wipes={f.redis_wipes} redelivered={r.redelivered_jobs} "
         f"{r.duration_s:.1f}s -> {verdict}"
     )
 
@@ -357,6 +380,9 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--failure-rate", type=float, default=0.05, help="mock 429/500 rate")
     p.add_argument("--kill-every", type=float, nargs=2, default=(0.1, 0.35), metavar=("MIN", "MAX"))
     p.add_argument("--p-redis", type=float, default=0.04, help="chance a fault is a Redis restart")
+    p.add_argument(
+        "--p-wipe", type=float, default=0.03, help="chance it is a Redis restart with data lost (safe runs only)"
+    )
     p.add_argument("--p-dispatcher", type=float, default=0.06, help="chance it is the dispatcher")
     p.add_argument(
         "--stall", type=float, default=4.0, help="end faults after this long with no progress"
