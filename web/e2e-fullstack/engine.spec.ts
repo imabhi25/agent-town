@@ -18,7 +18,7 @@ const summary = (page: Page) => page.getByTestId("summary");
 /** Open the page and wait until it has switched from the recorded trace to the live backend. */
 async function openLive(page: Page) {
   await page.goto("/");
-  await expect(page.getByTestId("pill")).toHaveText("Live Backend Connected");
+  await expect(page.getByTestId("pill")).toHaveText("Live server connected");
   await expect(page.getByTestId("mode")).toHaveText("Showing: live");
 }
 

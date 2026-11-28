@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { Api, ApiResult } from "./api";
 import type { DeadJob, PendingApproval, SceneSummary } from "./scene";
+import { stamp, type FeedLine } from "./feed";
 
 type Notify = (r: ApiResult) => void;
 
@@ -173,6 +174,41 @@ export function Legend(props: { summary: SceneSummary }) {
           </span>
         </>
       )}
+    </p>
+  );
+}
+
+const FEED_SHOWN = 5;
+
+/** "What's happening": the newest lines of the narrated event stream, newest first. */
+export function ActivityFeed(props: { lines: FeedLine[] }) {
+  const recent = props.lines.slice(-FEED_SHOWN).reverse();
+  return (
+    <section className="panel feed" aria-labelledby="feed-h" data-testid="feed">
+      <h2 id="feed-h">What&rsquo;s happening</h2>
+      {recent.length === 0 ? (
+        <p className="muted">Waiting for the first event…</p>
+      ) : (
+        <ol role="log" aria-label="Recent events">
+          {recent.map((l) => (
+            <li key={l.id} className={`tone-${l.tone}`}>
+              <span className="feed-text">{l.text}</span>
+              <time className="feed-time">{stamp(l.atMs)}</time>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+/** A one-line caption over the map: the newest event worth noticing (a crash, a recovery, ...). */
+export function MapCaption(props: { line: FeedLine | null }) {
+  const l = props.line;
+  if (!l) return null;
+  return (
+    <p className={`map-caption tone-${l.tone}`} key={l.id} data-testid="map-caption" aria-hidden="true">
+      {l.text}
     </p>
   );
 }

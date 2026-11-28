@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, ApiResult } from "./api";
-import { ApprovalCards, ChaosPanel, DeadLetters, Legend } from "./components";
+import { ActivityFeed, ApprovalCards, ChaosPanel, DeadLetters, Legend, MapCaption } from "./components";
+import { headline, narrate } from "./feed";
 import type { ViewMode } from "./city3d/webgl";
 import { CityRenderer } from "./renderer";
 import { Scene, type DeadJob, type PendingApproval, type SceneSummary } from "./scene";
@@ -67,6 +68,7 @@ export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, o
   const offRef = useRef(off);
   offRef.current = off;
   const model = useMemo(() => deriveTown(state), [state.events]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lines = useMemo(() => narrate(state.events), [state.events]);
   const [overlay, setOverlay] = useState<Overlay>(EMPTY);
   const [notice, setNotice] = useState("");
 
@@ -141,22 +143,27 @@ export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, o
               </Boundary3D>
             </div>
           )}
+          <MapCaption line={headline(lines)} />
           <ApprovalCards approvals={overlay.approvals} api={api} notify={notify} off={off} />
         </div>
         <Legend summary={overlay.summary} />
+        <ActivityFeed lines={lines} />
         {notice && (
           <p className="notice" role="alert">
             {notice}
           </p>
         )}
-        <section className="live-controls" aria-labelledby="live-h">
-          <div className="section-head">
+        {/* While a recording plays the controls cannot work, so they fold away behind one line; the
+            key remounts the element so it opens by itself once the live backend connects. */}
+        <details className="live-controls" open={!off} key={off ? "off" : "on"}>
+          <summary className="section-head">
             <h2 id="live-h">Live controls</h2>
             {off && <span className="tag">needs the live backend</span>}
-          </div>
+          </summary>
           <p className="muted">
             Break things on purpose: kill a worker, raise the failure rate or flood the queue, then replay
             what lands in the dead-letter queue.
+            {off && " These unlock when the live server is connected."}
           </p>
           <div className="panels">
             <ChaosPanel
@@ -169,7 +176,7 @@ export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, o
             />
             <DeadLetters jobs={overlay.deadJobs} api={api} notify={notify} off={off} />
           </div>
-        </section>
+        </details>
       </div>
       <aside className="side">
         {sidebar}

@@ -54,7 +54,7 @@ test("draws the map and the first snapshot", async ({ page }) => {
   await expect(page.locator("canvas")).toBeVisible();
   await expect(summary(page)).toContainText("3 workers (0 busy)");
   await expect(summary(page)).toContainText("3 queued");
-  await expect(page.getByTestId("pill")).toHaveText("Live Backend Connected");
+  await expect(page.getByTestId("pill")).toHaveText("Live server connected");
   await page.screenshot({ path: "test-results/map-idle.png" });
 });
 
