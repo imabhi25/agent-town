@@ -22,11 +22,11 @@ const actions = () => ({
 
 describe("status pill", () => {
   it.each([
-    ["waking", "Recorded Trace (Waking Live Backend...)"],
-    ["offline", "Recorded Trace (Live Backend Offline)"],
-    ["connected", "Live Backend Connected"],
-  ] as const)("%s", (health, text) => {
-    render(<StatusPill ui={ui({ health })} />);
+    ["recorded", true, "Recorded replay"],
+    ["live", false, "Connecting to live"],
+    ["live", true, "Live"],
+  ] as const)("%s with connected=%s", (mode, connected, text) => {
+    render(<StatusPill mode={mode} connected={connected} />);
     expect(screen.getByRole("status").textContent).toBe(text);
   });
 });
@@ -34,7 +34,7 @@ describe("status pill", () => {
 describe("wake note", () => {
   it("shows the seconds spent waking", () => {
     render(<WakeNote ui={ui({ health: "waking", wakeStartedAt: 1_000 })} now={() => 43_000} />);
-    expect(screen.getByTestId("wake-note").textContent).toContain("Waking the free server (42s)");
+    expect(screen.getByTestId("wake-note").textContent).toContain("Waking the live server (42s)");
   });
 
   it("shows the backend's reason when offline, and nothing when connected", () => {
@@ -50,6 +50,7 @@ describe("preset picker and playback", () => {
   it("has a button per preset, marks the current one, and picks another", () => {
     const a = actions();
     render(<PresetPicker ui={ui()} a={a} />);
+    fireEvent.click(screen.getByText("More scenarios"));
     expect(screen.getByRole("button", { name: "Happy path" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Retries" }));
     expect(a.selectPreset).toHaveBeenCalledWith("b");

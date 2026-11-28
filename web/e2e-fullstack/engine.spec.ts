@@ -18,14 +18,13 @@ const summary = (page: Page) => page.getByTestId("summary");
 /** Open the page and wait until it has switched from the recorded trace to the live backend. */
 async function openLive(page: Page) {
   await page.goto("/");
-  await expect(page.getByTestId("pill")).toHaveText("Live Backend Connected");
-  await expect(page.getByTestId("mode")).toHaveText("Showing: live");
+  await expect(page.getByTestId("mode")).toHaveText("Live");
 }
 
 /** Type a goal and press Plan it, the way a visitor does. Returns the goal id the API created. */
 async function planGoal(page: Page, prompt: string): Promise<string> {
   const created = page.waitForResponse((r) => r.url().endsWith("/goals") && r.request().method() === "POST");
-  await page.getByRole("textbox").fill(prompt);
+  await page.getByRole("textbox", { name: "Your own goal" }).pressSequentially(prompt);
   await page.getByRole("button", { name: "Plan it" }).click();
   const res = await created;
   expect(res.status()).toBe(201);

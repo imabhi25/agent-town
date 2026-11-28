@@ -141,7 +141,7 @@ export function ApprovalCards(props: {
 
 export function Legend(props: { summary: SceneSummary }) {
   const s = props.summary;
-  // Counters as chips. The " · " separators are visually hidden but stay in the text, so a screen
+  // The " · " separators are visually hidden but stay in the text, so a screen
   // reader (and textContent) still reads the scene as one sentence.
   const sep = <span className="sr-only"> · </span>;
   return (

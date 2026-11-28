@@ -4,7 +4,7 @@ import { CityMap } from "./CityMap";
 import { defaultView, parseViewOverride, prefersReducedMotion, supportsWebGL2, type ViewMode } from "./city3d/webgl";
 import { Connection } from "./connection";
 import { Controller } from "./controller";
-import { ModeBar, PresetPicker, PromptBox, StatusPill, WakeNote } from "./controls";
+import { ModeBar, PresetPicker, PromptBox, RecoveryIntro, StatusPill, WakeNote } from "./controls";
 import { HealthMonitor } from "./health";
 import { Replayer } from "./replay";
 import { TownStore } from "./townStore";
@@ -98,40 +98,16 @@ export function App() {
       <header className="hero">
         <div>
           <h1>Agent Town</h1>
-          <p className="tagline">
-            A live map of a real job engine. A goal is planned into a task graph, run by workers on Redis
-            Streams with retries, a dead-letter queue and human approvals, and streamed here as events.
-          </p>
+          <p className="tagline">Watch a distributed job engine recover from failure.</p>
         </div>
         <a className="gh" href="https://github.com/imabhi25/agent-town" target="_blank" rel="noreferrer">
-          View on GitHub
+          GitHub <span aria-hidden="true">↗</span>
         </a>
       </header>
-      <ol className="flow" aria-label="How a goal moves through the engine">
-        {["Prompt", "Gemini planner", "Task DAG", "Redis Streams", "Workers", "WebSocket", "This map"].map((s) => (
-          <li key={s}>{s}</li>
-        ))}
-      </ol>
       <div className="toolbar">
-        <StatusPill ui={ui} />
         <ModeBar ui={ui} a={actions} />
-        <div className="modebar" role="group" aria-label="View">
-          <button aria-pressed={view === "3d"} disabled={!webgl2} title={webgl2 ? undefined : "This device has no WebGL2, so only the 2D map is available."} onClick={() => setView("3d")}>
-            3D
-          </button>
-          <button aria-pressed={view === "2d"} onClick={() => setView("2d")}>
-            2D
-          </button>
-        </div>
-        <span className="muted" data-testid="mode">
-          {ui.mode === "live"
-            ? store.status === "open"
-              ? "Showing: live"
-              : "Showing: live (connecting…)"
-            : "Showing: recorded trace"}
-        </span>
+        <WakeNote ui={ui} />
       </div>
-      <WakeNote ui={ui} />
       {ui.notice && (
         <p className="notice" role="alert" data-testid="notice">
           {ui.notice}
@@ -152,13 +128,38 @@ export function App() {
         api={api}
         off={ui.liveOffReason}
         notify={(r) => ctl.report(r)}
+        scenario={<RecoveryIntro ui={ui} a={actions} />}
+        mapToolbar={
+          <>
+            <StatusPill mode={ui.mode} connected={store.status === "open"} />
+            <div className="modebar view-switch" role="group" aria-label="Map view">
+              <button aria-pressed={view === "2d"} onClick={() => setView("2d")}>2D</button>
+              <button
+                aria-pressed={view === "3d"}
+                disabled={!webgl2}
+                title={webgl2 ? undefined : "This device has no WebGL2, so only the 2D map is available."}
+                onClick={() => setView("3d")}
+              >
+                3D
+              </button>
+            </div>
+          </>
+        }
         sidebar={
           <>
-            <PresetPicker ui={ui} a={actions} />
-            {config?.planner === "gemini" && <PromptBox ui={ui} a={actions} />}
+            <PresetPicker ui={ui} a={actions} events={store.events} />
+            {ui.mode === "live" && config?.planner === "gemini" && <PromptBox ui={ui} a={actions} />}
           </>
         }
       />
+      <details className="how-it-works">
+        <summary>How it works</summary>
+        <p>
+          The planner turns a goal into a task graph. Workers take jobs from Redis Streams and commit
+          their results to PostgreSQL. The map receives job events over a WebSocket in Live mode and
+          uses the same events during recorded playback.
+        </p>
+      </details>
     </main>
   );
 }

@@ -175,3 +175,9 @@ the Foreman turns toward the latest event, and the lamps brighten when the goal 
 is laid out and lit like the owner's mockup (square, fountain, town hall, cobbled street loop,
 blocks of cottages, pines, lamps, diamond view, no path arrows). Recorded traces re-recorded with
 progress events.
+
+### Map-first demo
+- Put the recovery replay beside the map and above it on small screens.
+- Drive its three milestones from the same recorded events that feed the map.
+- Move architecture and secondary scenarios behind disclosures, and show live controls only in Live.
+- Verify the recovery sequence, replay reset, and live/recorded flows with frontend tests.

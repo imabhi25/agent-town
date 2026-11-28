@@ -71,9 +71,10 @@ curl -s -o /dev/null -w "%{http_code}\n" -X OPTIONS https://YOUR-SERVICE.onrende
   -H "Origin: https://evil.example" -H "Access-Control-Request-Method: POST"
 # 400: another site is refused
 ```
-Then open the Vercel site. You should see "Recorded Trace (Waking Live Backend...)" with a preset
-already playing, then "Live Backend Connected" and the page switching to live. Type a goal, watch
-workers move, approve the card, press Kill worker.
+Then open the Vercel site. The map shows **Recorded replay** while the server wakes and **Live**
+once it connects. Choose **Watch worker recovery** to keep watching a recording even when the server
+is available. In **Live**, test the worker controls. When using the Gemini planner, also submit a
+goal and approve a task.
 
 ## What the free tiers do to the demo
 - **Render free** spins the service down after about 15 minutes without traffic and takes from
