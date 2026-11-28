@@ -1,9 +1,14 @@
 // Is the live backend awake? A free host sleeps when idle and takes up to ~a minute to wake, so
 // the page starts on a recorded trace and pings GET /healthz in the background.
 //
-//   waking    pinging every 5s for up to 60s ("Recorded Trace (Waking Live Backend...)")
+//   waking    pinging every 5s for up to 3 minutes ("Recorded Trace (Waking Live Backend...)")
 //   connected the backend answered ("Live Backend Connected")
-//   offline   60s passed without an answer; keep trying every 15s in the background
+//   offline   3 minutes passed without an answer; keep trying every 15s in the background
+//
+// Render's free tier needs anything from ~30s to a couple of minutes to boot a sleeping Docker
+// service, so the wake window is 3 minutes, not 1 (a 60s window was regularly missed on the first
+// visit after idle). A GitHub Actions cron (.github/workflows/keep-alive.yml) also pings /healthz
+// every 10 minutes so the backend is usually awake before anyone arrives.
 //
 // Everything outside (the request, the clock) is injected, so the state machine is unit-tested.
 export type HealthState = "waking" | "connected" | "offline";
@@ -21,14 +26,15 @@ export interface HealthDeps {
 }
 
 export const WAKE_POLL_MS = 5_000;
-export const WAKE_TIMEOUT_MS = 60_000;
+export const WAKE_TIMEOUT_MS = 180_000;
 export const OFFLINE_POLL_MS = 15_000;
 
 export class HealthMonitor {
   state: HealthState = "waking";
   /** Why it is not connected, when the backend answered but live mode is closed. */
   reason = "";
-  private startedAt = 0;
+  /** When the current wake-up started (deps.now() clock), for the elapsed-seconds hint. */
+  startedAt = 0;
   private timer: unknown = null;
   private running = false;
   private listeners = new Set<() => void>();
@@ -43,7 +49,10 @@ export class HealthMonitor {
   start() {
     this.running = true;
     this.startedAt = this.deps.now();
-    this.set("waking");
+    // Always notify, even if already "waking": listeners need the new startedAt.
+    this.state = "waking";
+    this.reason = "";
+    this.listeners.forEach((fn) => fn());
     void this.check();
   }
 
@@ -102,3 +111,13 @@ export const PILL: Record<HealthState, string> = {
   connected: "Live Backend Connected",
   offline: "Recorded Trace (Live Backend Offline)",
 };
+
+/** The line under the pill: what is going on, in words a first-time visitor understands. */
+export function wakeHint(state: HealthState, elapsedMs: number, reason = ""): string {
+  if (state === "connected") return "";
+  if (state === "offline") {
+    return reason || "The free server has not answered yet. Still trying every 15 seconds; Live turns on by itself.";
+  }
+  const s = Math.max(0, Math.floor(elapsedMs / 1000));
+  return `Waking the free server (${s}s). This usually takes under 2 minutes; the recorded trace plays meanwhile.`;
+}

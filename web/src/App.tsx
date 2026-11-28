@@ -4,7 +4,7 @@ import { CityMap } from "./CityMap";
 import { defaultView, parseViewOverride, prefersReducedMotion, supportsWebGL2, type ViewMode } from "./city3d/webgl";
 import { Connection } from "./connection";
 import { Controller } from "./controller";
-import { ModeBar, PresetPicker, PromptBox, StatusPill } from "./controls";
+import { ModeBar, PresetPicker, PromptBox, StatusPill, WakeNote } from "./controls";
 import { HealthMonitor } from "./health";
 import { Replayer } from "./replay";
 import { TownStore } from "./townStore";
@@ -131,6 +131,7 @@ export function App() {
             : "Showing: recorded trace"}
         </span>
       </div>
+      <WakeNote ui={ui} />
       {ui.notice && (
         <p className="notice" role="alert" data-testid="notice">
           {ui.notice}

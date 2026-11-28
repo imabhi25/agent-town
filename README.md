@@ -24,8 +24,9 @@ the README and the data disagree.
 ## Live demo
 [agent-town-delta.vercel.app](https://agent-town-delta.vercel.app) (how it is hosted:
 [docs/DEPLOY.md](docs/DEPLOY.md)). The site opens on a recorded trace from the real engine, so it
-works while the free backend sleeps, and switches to live when the backend wakes (the first visit
-after idle can take up to a minute). In live mode you can kill workers, break the provider and
+works while the free backend sleeps, and switches to live when the backend wakes. A GitHub Actions
+cron pings the backend every 10 minutes to keep it awake; if it is asleep anyway, the page shows a
+wake-up timer while it boots. In live mode you can kill workers, break the provider and
 flood the queue, and watch the engine recover.
 
 ![Demo: a goal runs on the city map, a worker is killed mid-job, another worker reclaims the job, and the goal finishes after approval](docs/demo.gif)
@@ -143,7 +144,7 @@ req/s) are in [docs/benchmarks.md](docs/benchmarks.md).
 - **Short clocks in the campaign.** The chaos campaign uses a 0.6 s lease so a run takes seconds;
   the recovery benchmark uses the production 15 s lease.
 - **Free-tier hosting.** The hosted demo (Vercel, Render free, Neon free, Upstash free) sleeps when
-  idle, has daily caps on live goals and Gemini calls, limits the flood button to 100 mock jobs,
+  idle (a keep-alive cron covers that), has daily caps on live goals and Gemini calls, limits the flood button to 100 mock jobs,
   and switches live mode off when the Redis command budget is nearly used. See
   [docs/DEPLOY.md](docs/DEPLOY.md).
 

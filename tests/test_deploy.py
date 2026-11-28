@@ -255,3 +255,18 @@ def test_clean_url_drops_neon_channel_binding():
     url = "postgresql://USER:PASSWORD@ep-x.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
     assert clean_url(url) == "postgresql://USER:PASSWORD@ep-x.us-east-2.aws.neon.tech/neondb?sslmode=require"
     assert clean_url("postgresql://USER:PASSWORD@h/db") == "postgresql://USER:PASSWORD@h/db"
+
+
+# ---- keep-alive for the Render free tier ----
+
+
+def test_keep_alive_pings_healthz_more_often_than_render_spins_down():
+    """Render free spins down after ~15 idle minutes; the cron must fire well inside that, and it
+    must hit /healthz, which touches neither Postgres nor Redis (so it costs no free-tier budget)."""
+    wf = (ROOT / ".github" / "workflows" / "keep-alive.yml").read_text()
+    cron = re.search(r'cron:\s*"\*/(\d+) \* \* \* \*"', wf)
+    assert cron, "expected an every-N-minutes cron"
+    assert int(cron.group(1)) <= 10
+    assert "https://agent-town-api.onrender.com/healthz" in wf
+    assert "--max-time" in wf and "--retry" in wf  # a cold start must not fail the first try
+    assert "permissions: {}" in wf  # a ping needs no token

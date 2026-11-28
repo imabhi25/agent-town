@@ -76,9 +76,18 @@ already playing, then "Live Backend Connected" and the page switching to live. T
 workers move, approve the card, press Kill worker.
 
 ## What the free tiers do to the demo
-- **Render free** spins the service down after about 15 minutes without traffic and takes up to a
-  minute to start again. The site starts on a recorded trace and pings `/healthz` for 60 seconds
-  (every 5s), then every 15s in the background: this is exactly why the recorded mode exists.
+- **Render free** spins the service down after about 15 minutes without traffic and takes from
+  about 30 seconds to a couple of minutes to start again. Two things cover that:
+  - **Keep-alive:** `.github/workflows/keep-alive.yml` pings `/healthz` every 10 minutes, so the
+    backend is normally already up when someone visits. `/healthz` touches neither Postgres nor
+    Redis and the sleep gate still stops all polling after 5 idle minutes, so this costs no Neon or
+    Upstash budget. One always-on free service is about 744 of Render's 750 free instance-hours a
+    month: if you add another free Render service, turn the workflow off (Actions, Disable workflow).
+    GitHub pauses scheduled workflows after 60 days without repository activity; re-enable it in the
+    Actions tab. Set the repository variable `KEEP_ALIVE_URL` if the backend URL changes.
+  - **Waking screen:** the site starts on a recorded trace and pings `/healthz` every 5 seconds for
+    up to 3 minutes, with a note under the pill that counts the seconds ("Waking the free server
+    (42s)..."), then every 15 seconds in the background. Live turns on by itself when it answers.
 - **Neon free** suspends compute after a few idle minutes. `LIVE_DEMO` makes the app go to sleep
   itself after `IDLE_SLEEP_SECONDS` (300) with no new goals, which stops polling so Neon can
   suspend too. The pool drops idle connections after 60 seconds so it reconnects instead of using a
@@ -126,7 +135,7 @@ then run the tests and boot the app before committing.
 ## Troubleshooting
 | Symptom | Likely cause |
 |---|---|
-| Site says "Live Backend Offline" for minutes | Render cold start or crash: check the Render logs. A startup error from the config check names the variable |
+| Site says "Live Backend Offline" for minutes | Render cold start or crash: check the Render logs. A startup error from the config check names the variable. Also check the keep-alive workflow is enabled and green in the Actions tab |
 | Browser console: CORS error | `CORS_ORIGINS` does not match the site's exact origin (scheme, no trailing slash) |
 | WebSocket closes immediately | Same origin problem (the WebSocket origin is checked against `CORS_ORIGINS`) |
 | `prepared statement ... does not exist` | `DATABASE_URL` is the pooled host and something bypassed `app/db.py` |

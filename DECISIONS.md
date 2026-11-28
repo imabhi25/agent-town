@@ -363,3 +363,11 @@ against the real API, workers, Postgres and Redis, with nothing intercepted.
   starting, and refuses any host that is not localhost, so a stray `DATABASE_URL` cannot wipe Neon.
 - **Separate config and job.** Different port (4174) and build folder so both Playwright suites can
   run on one machine, and a separate CI job so a failure says which layer broke.
+
+## Live demo cold start: keep-alive and a longer, visible wake-up
+**The problem.** Render's free tier stops the backend after about 15 minutes without traffic, and a cold start of the Docker service takes from about 30 seconds to a couple of minutes. The page gave up waiting after 60 seconds and showed "Live Backend Offline", so a recruiter's first visit often never saw live mode, and nothing told them why.
+
+**Keep-alive from GitHub Actions.** `.github/workflows/keep-alive.yml` pings `GET /healthz` every 10 minutes (GitHub can delay scheduled runs a few minutes, so 10 leaves room under 15). It is free (public repository) and needs no token (`permissions: {}`). What makes it safe is work done earlier: `/healthz` touches neither Postgres nor Redis (tested), and the sleep gate stops every background loop after 5 minutes without a goal, so an always-up but idle process makes about zero Redis commands and lets Neon suspend. Keeping the process up only costs Render instance-hours: about 744 a month against 750 free, which holds while this is the only free Render service. A run that still fails after retries emails the owner, which doubles as a free uptime alert. Alternatives: an external pinger (UptimeRobot, cron-job.org) is equally free but is an account and a setting outside the repository; a paid Render instance removes the problem but is not free.
+
+**A wake-up the visitor can read.** The wake window is now 3 minutes instead of 1, so a slow cold start still ends in live mode on its own, and a note under the pill counts the seconds ("Waking the free server (42s). This usually takes under 2 minutes; the recorded trace plays meanwhile."). After 3 minutes the note says it is still trying every 15 seconds. The recorded trace plays the whole time, so the page is never empty. `HealthMonitor.start()` now always notifies listeners, because the note needs the new start time even when the state was already "waking".
+

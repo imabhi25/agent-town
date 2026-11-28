@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HealthMonitor, OFFLINE_POLL_MS, PILL, WAKE_POLL_MS, WAKE_TIMEOUT_MS, type HealthResult } from "./health";
+import { HealthMonitor, OFFLINE_POLL_MS, PILL, WAKE_POLL_MS, WAKE_TIMEOUT_MS, wakeHint, type HealthResult } from "./health";
 
 function setup(answer: () => HealthResult | "throw" = () => ({ ok: false })) {
   let t = 0;
@@ -68,14 +68,15 @@ describe("HealthMonitor", () => {
     expect(pings()).toBe(n);
   });
 
-  it("polls every 5s while waking, then goes offline after 60s", async () => {
+  it("polls every 5s while waking, then goes offline after 3 minutes", async () => {
     const { m, pings, advance, flush } = setup();
     m.start();
     await flush();
     await advance(WAKE_TIMEOUT_MS - 1);
     expect(m.state).toBe("waking");
-    expect(pings()).toBe(12); // t=0,5,...,55
-    await advance(WAKE_POLL_MS); // the ping at t=60 fails: time is up
+    expect(WAKE_TIMEOUT_MS).toBe(180_000); // Render free cold starts can take ~2 minutes
+    expect(pings()).toBe(WAKE_TIMEOUT_MS / WAKE_POLL_MS); // t=0,5,...,175
+    await advance(WAKE_POLL_MS); // the ping at t=180 fails: time is up
     expect(m.state).toBe("offline");
   });
 
@@ -134,7 +135,7 @@ describe("HealthMonitor", () => {
     m.subscribe(() => seen.push(m.state));
     m.start();
     await flush();
-    expect(seen).toEqual(["connected"]);
+    expect(seen).toEqual(["waking", "connected"]); // start() always announces the (re)start
   });
 
   it("stop ends all polling", async () => {
@@ -145,5 +146,33 @@ describe("HealthMonitor", () => {
     const n = pings();
     await advance(200_000);
     expect(pings()).toBe(n);
+  });
+});
+
+describe("wake-up start and hint", () => {
+  it("start() notifies listeners even when already waking, so the elapsed timer resets", async () => {
+    const { m, advance } = setup();
+    let calls = 0;
+    m.subscribe(() => calls++);
+    await advance(30_000);
+    m.start();
+    expect(calls).toBeGreaterThan(0);
+    expect(m.startedAt).toBe(30_000);
+    m.stop();
+  });
+
+  it("says how long it has been waking and that the recording plays meanwhile", () => {
+    expect(wakeHint("waking", 12_400)).toBe(
+      "Waking the free server (12s). This usually takes under 2 minutes; the recorded trace plays meanwhile.",
+    );
+    expect(wakeHint("waking", -5)).toContain("(0s)");
+  });
+
+  it("explains offline, prefers the backend's reason, and is empty when connected", () => {
+    expect(wakeHint("offline", 0)).toBe(
+      "The free server has not answered yet. Still trying every 15 seconds; Live turns on by itself.",
+    );
+    expect(wakeHint("offline", 0, "Live mode is paused.")).toBe("Live mode is paused.");
+    expect(wakeHint("connected", 99_000)).toBe("");
   });
 });

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApprovalCards, ChaosPanel, DeadLetters } from "./components";
 import type { UiState } from "./controller";
-import { ModeBar, PresetPicker, PromptBox, StatusPill } from "./controls";
+import { ModeBar, PresetPicker, PromptBox, StatusPill, WakeNote } from "./controls";
 
 afterEach(cleanup);
 
@@ -13,7 +13,7 @@ const ui = (over: Partial<UiState> = {}): UiState => ({
     { preset: "b", name: "Retries", description: "flaky" },
   ],
   preset: "a", loading: false, error: "", notice: "", play: "playing", speed: 1, delivered: 3, total: 10,
-  health: "waking", healthReason: "", liveOffReason: "The live backend is waking up.", ...over,
+  health: "waking", healthReason: "", wakeStartedAt: 0, liveOffReason: "The live backend is waking up.", ...over,
 });
 const actions = () => ({
   selectPreset: vi.fn(), goLive: vi.fn(), goRecorded: vi.fn(), play: vi.fn(), pause: vi.fn(),
@@ -28,6 +28,21 @@ describe("status pill", () => {
   ] as const)("%s", (health, text) => {
     render(<StatusPill ui={ui({ health })} />);
     expect(screen.getByRole("status").textContent).toBe(text);
+  });
+});
+
+describe("wake note", () => {
+  it("shows the seconds spent waking", () => {
+    render(<WakeNote ui={ui({ health: "waking", wakeStartedAt: 1_000 })} now={() => 43_000} />);
+    expect(screen.getByTestId("wake-note").textContent).toContain("Waking the free server (42s)");
+  });
+
+  it("shows the backend's reason when offline, and nothing when connected", () => {
+    render(<WakeNote ui={ui({ health: "offline", healthReason: "Live mode is paused." })} />);
+    expect(screen.getByTestId("wake-note").textContent).toBe("Live mode is paused.");
+    cleanup();
+    render(<WakeNote ui={ui({ health: "connected" })} />);
+    expect(screen.queryByTestId("wake-note")).toBeNull();
   });
 });
 

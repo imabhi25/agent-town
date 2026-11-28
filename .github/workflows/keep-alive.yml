@@ -1,0 +1,40 @@
+name: Keep the live demo awake
+
+# Render's free tier spins the backend down after ~15 minutes without traffic, and a cold start
+# takes up to a couple of minutes: a recruiter's first visit would mostly see the recorded trace.
+# This pings GET /healthz every 10 minutes so Render keeps the service up.
+#
+# Why this is safe for the other free tiers: /healthz touches neither Postgres nor Redis, and the
+# app's own sleep gate (app/sleep.py) still stops all polling after 5 idle minutes, so Neon can
+# suspend and the Upstash command budget is not spent. One always-on free service is ~744
+# instance-hours a month, inside Render's 750 free hours (only if no other free service shares them).
+#
+# GitHub may delay scheduled runs by a few minutes, which is why the interval is 10, not 14.
+# A run that fails after retries emails the repo owner: a free uptime alert.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      # Override with a repository variable if the backend moves.
+      HEALTH_URL: ${{ vars.KEEP_ALIVE_URL || 'https://agent-town-api.onrender.com/healthz' }}
+    steps:
+      - name: Ping /healthz (a cold start can take ~2 minutes)
+        run: |
+          curl --silent --show-error --fail \
+            --retry 4 --retry-all-errors --retry-delay 15 \
+            --max-time 150 \
+            "$HEALTH_URL"
+          echo
