@@ -2,6 +2,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "./api";
+import { ChaosDemoBanner } from "./ChaosDemoBanner";
+import type { DemoState } from "./chaosDemo";
 import { ApprovalCards, ChaosPanel, DeadLetters, Legend } from "./components";
 
 afterEach(cleanup);
@@ -111,13 +113,99 @@ describe("ApprovalCards", () => {
     await waitFor(() => expect(api.approve).toHaveBeenCalledWith("t1"));
     await waitFor(() => expect(api.reject).toHaveBeenCalledWith("t2"));
   });
+  it("highlights the card when spotlight is active", () => {
+    render(
+      <ApprovalCards
+        approvals={[{ taskId: "t1", goalId: "g", name: "Publish" }]}
+        api={fakeApi()}
+        notify={() => {}}
+        spotlight
+      />,
+    );
+    const region = screen.getByRole("region", { name: "Approvals needed" });
+    expect(region.className).toContain("spotlight");
+    expect(screen.getByText(/Guided Demo/)).toBeTruthy();
+  });
+});
+
+const baseDemo = (over: Partial<DemoState> = {}): DemoState => ({
+  step: "idle",
+  goalId: null,
+  killedWorker: null,
+  killedJobId: null,
+  reclaimedBy: null,
+  recoverySeconds: null,
+  elapsedRecoverySeconds: 0,
+  approvalTaskId: null,
+  approvalTaskName: null,
+  statusNote: "",
+  error: "",
+  ...over,
+});
+
+describe("ChaosDemoBanner", () => {
+  it("renders nothing when idle", () => {
+    const { container } = render(
+      <ChaosDemoBanner demo={baseDemo()} onCancel={() => {}} onReset={() => {}} onRunAgain={() => {}} onSwitchToLive={() => {}} />,
+    );
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("prompts to switch to Live when triggered in recorded mode", () => {
+    const onSwitch = vi.fn();
+    const onCancel = vi.fn();
+    render(
+      <ChaosDemoBanner demo={baseDemo({ step: "prompt_live" })} onCancel={onCancel} onReset={() => {}} onRunAgain={() => {}} onSwitchToLive={onSwitch} />,
+    );
+    expect(screen.getByText(/recorded replay/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Switch to Live/i }));
+    expect(onSwitch).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(onCancel).toHaveBeenCalled();
+  });
+
+  it("shows XAUTOCLAIM countdown while recovering and Cancel button", () => {
+    const onCancel = vi.fn();
+    render(
+      <ChaosDemoBanner
+        demo={baseDemo({ step: "recovering", killedWorker: "worker-1", elapsedRecoverySeconds: 4.2 })}
+        onCancel={onCancel}
+        onReset={() => {}}
+        onRunAgain={() => {}}
+        onSwitchToLive={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("recovery-timer").textContent).toContain("XAUTOCLAIM lease: ~11s left (4.2s)");
+    expect(screen.getByText(/worker-1/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onCancel).toHaveBeenCalled();
+  });
+
+  it("shows completion summary with Run Again and Reset", () => {
+    const onReset = vi.fn();
+    const onRunAgain = vi.fn();
+    render(
+      <ChaosDemoBanner
+        demo={baseDemo({ step: "complete", killedWorker: "worker-1", reclaimedBy: "worker-2", recoverySeconds: 6.4 })}
+        onCancel={() => {}}
+        onReset={onReset}
+        onRunAgain={onRunAgain}
+        onSwitchToLive={() => {}}
+      />,
+    );
+    expect(screen.getByText(/worker-1 killed mid-job, reclaimed by worker-2 in 6.4s/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Run Again" }));
+    expect(onRunAgain).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(onReset).toHaveBeenCalled();
+  });
 });
 
 describe("Legend", () => {
-  it("is a polite live region that reads the scene as a sentence", () => {
+  it("is a polite live region that reads the scene as a single-line status bar", () => {
     render(<Legend summary={{ workers: 4, busy: 2, queue: 7, done: 9, dead: 1, circuit: "tripped", approvals: 2 }} />);
     const el = screen.getByRole("status");
     expect(el.getAttribute("aria-live")).toBe("polite");
-    expect(el.textContent).toBe("4 workers (2 busy) · 7 queued · 9 done · 1 dead · circuit tripped · 2 awaiting approval");
+    expect(el.textContent).toBe("● 4 workers (2 busy) | 7 queued | 9 done | 1 dead | Circuit: TRIPPED | 2 awaiting approval");
   });
 });

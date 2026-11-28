@@ -172,10 +172,11 @@ describe("deriveTown", () => {
       ev("job.started", { job_id: "j1", worker: "w1" }),
       ev("worker.killed", { worker: "w1" }),
       ev("worker.started", { worker: "w2" }),
-      ev("job.recovered", { job_id: "j1", new_worker: "w2", previous_worker: "w1" }),
     ];
-    const m = deriveTown(store(e));
-    expect(m.tasks[0]).toMatchObject({ status: "running", worker: "w2" });
+    const killed = deriveTown(store(e));
+    expect(killed.tasks[0]).toMatchObject({ status: "running", recovering: true, worker: null });
+    const m = deriveTown(store([...e, ev("job.recovered", { job_id: "j1", new_worker: "w2", previous_worker: "w1" })]));
+    expect(m.tasks[0]).toMatchObject({ status: "running", recovering: false, worker: "w2" });
     expect(m.workers.find((w) => w.id === "w1")?.gone).toBe(true);
     expect(m.workers.find((w) => w.id === "w2")?.taskId).toBe("id-t1");
   });

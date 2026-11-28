@@ -2,9 +2,17 @@
 
 [![CI](https://github.com/imabhi25/agent-town/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/imabhi25/agent-town/actions/workflows/ci.yml)
 
-A distributed job engine you can watch: a goal is planned into a task graph, and worker processes
-run it through Redis Streams with retries, a dead-letter queue, crash recovery and approval gates.
-Every move on the live city map is a real event from the backend.
+A fault-tolerant distributed job engine with crash recovery, retries, dead-letter queue, and human approval gates — visualized live on an interactive 3D/2D town map.
+
+**Live Demo:** [agent-town-delta.vercel.app](https://agent-town-delta.vercel.app) *(opens on a recorded trace while the free backend wakes, then switches to live — [deploy guide](docs/DEPLOY.md))*
+
+**Tech Stack:** Python · FastAPI · PostgreSQL · Redis Streams · React · Docker
+
+![Demo: a goal runs on the city map, a worker is killed mid-job, another worker reclaims the job, and the goal finishes after approval](docs/demo.gif)
+
+_A goal planned by the mock planner, a worker killed mid-job and its job reclaimed by another worker via `XAUTOCLAIM`, then a human approval, rendered on the interactive 3D town (Three.js, with a toggleable 2D PixiJS map). Recorded locally with shortened leases and played at 1.2x; re-record with [web/scripts/record-demo.mjs](web/scripts/record-demo.mjs)._
+
+---
 
 **The guarantee:** delivery is at-least-once, and every job ends with exactly one stored result,
 even when workers, the dispatcher or Redis are killed mid-job. Not exactly-once: a job can run
@@ -23,23 +31,17 @@ Every number above is generated from a results file in [`results/`](results/); a
 the README and the data disagree.
 
 ## Live demo
-[agent-town-delta.vercel.app](https://agent-town-delta.vercel.app) (how it is hosted:
-[docs/DEPLOY.md](docs/DEPLOY.md)). The site opens on a recorded trace from the real engine, so it
-works while the free backend sleeps, and switches to live when the backend wakes. A GitHub Actions
-cron pings the backend every 10 minutes to keep it awake; if it is asleep anyway, the page shows a
-wake-up timer while it boots. In live mode you can kill workers, break the provider and
-flood the queue, and watch the engine recover.
-
-![Demo: a goal runs on the city map, a worker is killed mid-job, another worker reclaims the job, and the goal finishes after approval](docs/demo.gif)
-
-_A goal planned by the mock planner, a worker killed mid-job and its job reclaimed by another worker,
-then a human approval, on the 3D town and the current page layout. Recorded locally with shortened leases and played at 1.2x;
-re-record with [web/scripts/record-demo.mjs](web/scripts/record-demo.mjs)._
+Visit [agent-town-delta.vercel.app](https://agent-town-delta.vercel.app) ([how it is hosted](docs/DEPLOY.md)).
+The site opens immediately on a recorded trace from the real engine so it works while the free
+backend sleeps, and switches to live when the backend wakes (a GitHub Actions cron pings it every
+10 minutes; if it is asleep anyway, a calm wake-up timer is shown while it boots). In live mode,
+click **Run Chaos Demo** for a 1-click guided crash-and-recovery walkthrough, or open the **Chaos & DLQ**
+tab to kill workers, break the provider, and flood the queue yourself.
 
 ## Architecture
 ```mermaid
 flowchart LR
-  U[Browser<br/>React + PixiJS] -- POST /goals, /chaos, approve --> API
+  U[Browser<br/>React + Three.js 3D / PixiJS 2D] -- POST /goals, /chaos, approve --> API
   API[FastAPI] -- one transaction --> PG[(PostgreSQL<br/>jobs, outbox, events)]
   PG -- outbox rows --> D[Dispatcher]
   D -- XADD --> S[[Redis Stream: jobs]]
@@ -57,6 +59,8 @@ flowchart LR
 Planner: prompt, Gemini (JSON schema, validated with Pydantic, retry once, fallback plan) or the
 mock planner, then a task DAG. A task is queued only when its dependencies succeeded; a task that
 needs approval waits for a click.
+
+> **Architecture & Design Trade-offs:** See [**DECISIONS.md**](DECISIONS.md) for the full engineering log behind the transactional outbox, Redis sorted-set retries, heartbeat/`XAUTOCLAIM` + fencing-token lease invariants, rate-limit protection, and bugs caught by testing and TLA+ model checking.
 
 ## Delivery guarantee
 Redis Streams redelivers unacknowledged messages (`XAUTOCLAIM`), so a job can run more than once:
@@ -244,8 +248,8 @@ Each step's reasoning is in [DECISIONS.md](DECISIONS.md). The ones worth discuss
 - **Found by testing, not by reading:** a worker-pool crash after every worker was killed, queue counts that drifted, and redis-py 8's 5 s socket timeout colliding with a 5 s blocking read.
 
 ## Repository map
-`app/` backend (engine, API, hub, protection) · `migrations/` SQL · `web/` React + PixiJS app and recorded traces in `web/public/traces/` ·
-`tests/` pytest · `scripts/` chaos campaign, engine benchmark, report generators, trace recorder, secret scan · `results/` raw campaign and benchmark data · `bench/` k6 benchmark · `docs/` deploy guide, benchmarks, interview notes, progress log · `PLAN.md`, `DECISIONS.md`.
+`app/` backend (engine, API, hub, protection) · `migrations/` SQL · `web/` React + Three.js (3D) / PixiJS (2D) app and recorded traces in `web/public/traces/` ·
+`tests/` pytest · `scripts/` chaos campaign, engine benchmark, report generators, trace recorder, secret scan · `results/` raw campaign and benchmark data · `bench/` k6 benchmark · `docs/` deploy guide, benchmarks, interview notes, progress log · `DECISIONS.md`.
 
 ## Credits
 The 3D view (Step 11) is built with [three.js](https://threejs.org) (MIT), react-three-fiber and

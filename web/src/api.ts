@@ -6,8 +6,13 @@ export interface ApiResult {
   message: string;
 }
 
+export interface GoalApiResult extends ApiResult {
+  goalId?: string;
+}
+
 export interface Api {
   submitGoal(prompt: string): Promise<ApiResult>;
+  submitPresetGoal(preset: string): Promise<GoalApiResult>;
   killWorker(workerId?: string): Promise<ApiResult>;
   startWorker(): Promise<ApiResult>;
   setFailureRate(rate: number): Promise<ApiResult>;
@@ -18,28 +23,41 @@ export interface Api {
 }
 
 export function createApi(baseUrl: string, fetchFn: typeof fetch = fetch): Api {
-  async function post(path: string, body?: unknown): Promise<ApiResult> {
+  async function postJson(path: string, body?: unknown): Promise<{ result: ApiResult; body: unknown }> {
     try {
       const r = await fetchFn(baseUrl + path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      if (r.ok) return { ok: true, status: r.status, message: "" };
-      let detail = "";
+      let parsed: unknown = null;
       try {
-        const j = (await r.json()) as { detail?: unknown };
-        detail = typeof j.detail === "string" ? j.detail : "";
+        parsed = await r.json();
       } catch {
         /* not JSON */
       }
-      return { ok: false, status: r.status, message: detail || `Request failed (${r.status})` };
+      if (r.ok) return { result: { ok: true, status: r.status, message: "" }, body: parsed };
+      const detail = (parsed as { detail?: unknown } | null)?.detail;
+      return {
+        result: {
+          ok: false,
+          status: r.status,
+          message: typeof detail === "string" && detail ? detail : `Request failed (${r.status})`,
+        },
+        body: parsed,
+      };
     } catch {
-      return { ok: false, status: 0, message: "Cannot reach the backend." };
+      return { result: { ok: false, status: 0, message: "Cannot reach the backend." }, body: null };
     }
   }
+  const post = (path: string, body?: unknown) => postJson(path, body).then((x) => x.result);
   return {
     submitGoal: (prompt) => post("/goals", { prompt }),
+    submitPresetGoal: async (preset) => {
+      const { result, body } = await postJson("/goals", { preset });
+      const id = (body as { id?: unknown } | null)?.id;
+      return typeof id === "string" ? { ...result, goalId: id } : result;
+    },
     killWorker: (id) => post("/chaos/kill", id ? { worker_id: id } : {}),
     startWorker: () => post("/chaos/start", {}),
     setFailureRate: (rate) => post("/chaos/mock", { failure_rate: rate }),

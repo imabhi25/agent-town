@@ -22,11 +22,11 @@ const actions = () => ({
 
 describe("status pill", () => {
   it.each([
-    ["waking", "Recorded Trace (Waking Live Backend...)"],
-    ["offline", "Recorded Trace (Live Backend Offline)"],
-    ["connected", "Live Backend Connected"],
+    ["waking", "Waking (0s)"],
+    ["offline", "Offline"],
+    ["connected", "Live"],
   ] as const)("%s", (health, text) => {
-    render(<StatusPill ui={ui({ health })} />);
+    render(<StatusPill ui={ui({ health })} now={() => 0} />);
     expect(screen.getByRole("status").textContent).toBe(text);
   });
 });
