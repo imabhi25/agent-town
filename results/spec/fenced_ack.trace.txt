@@ -40,7 +40,7 @@ State 2: <DispatchXadd line 138, col 5 to line 142, col 72 of module AgentTown>
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 /\ staleWrite = FALSE
 
-State 3: <WorkerStep(w1) line 333, col 8 to line 333, col 57 of module AgentTown>
+State 3: <WorkerStep line 333, col 8 to line 333, col 57 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 0
 /\ mover = [job |-> "none", ver |-> 0]
@@ -60,7 +60,7 @@ State 3: <WorkerStep(w1) line 333, col 8 to line 333, col 57 of module AgentTown
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 /\ staleWrite = FALSE
 
-State 4: <Claim(w1) line 209, col 5 to line 229, col 59 of module AgentTown>
+State 4: <Claim line 209, col 5 to line 229, col 59 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 0
 /\ mover = [job |-> "none", ver |-> 0]
@@ -80,7 +80,7 @@ State 4: <Claim(w1) line 209, col 5 to line 229, col 59 of module AgentTown>
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 /\ staleWrite = FALSE
 
-State 5: <WorkerStep(w2) line 333, col 8 to line 333, col 57 of module AgentTown>
+State 5: <WorkerStep line 333, col 8 to line 333, col 57 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 0
 /\ mover = [job |-> "none", ver |-> 0]
@@ -120,7 +120,7 @@ State 6: <DispatchCommit line 145, col 5 to line 149, col 70 of module AgentTown
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 /\ staleWrite = FALSE
 
-State 7: <HeartbeatLapse(w1) line 321, col 5 to line 324, col 72 of module AgentTown>
+State 7: <HeartbeatLapse line 321, col 5 to line 324, col 72 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 0
 /\ mover = [job |-> "none", ver |-> 0]
@@ -140,7 +140,7 @@ State 7: <HeartbeatLapse(w1) line 321, col 5 to line 324, col 72 of module Agent
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 /\ staleWrite = FALSE
 
-State 8: <Claim(w2) line 209, col 5 to line 229, col 59 of module AgentTown>
+State 8: <Claim line 209, col 5 to line 229, col 59 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 0
 /\ mover = [job |-> "none", ver |-> 0]
@@ -160,7 +160,7 @@ State 8: <Claim(w2) line 209, col 5 to line 229, col 59 of module AgentTown>
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 /\ staleWrite = FALSE
 
-State 9: <Complete(w1) line 260, col 5 to line 265, col 72 of module AgentTown>
+State 9: <Complete line 260, col 5 to line 265, col 72 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 0
 /\ mover = [job |-> "none", ver |-> 0]
@@ -180,7 +180,7 @@ State 9: <Complete(w1) line 260, col 5 to line 265, col 72 of module AgentTown>
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 /\ staleWrite = FALSE
 
-State 10: <Ack(w1) line 302, col 5 to line 305, col 74 of module AgentTown>
+State 10: <Ack line 302, col 5 to line 305, col 74 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 0
 /\ mover = [job |-> "none", ver |-> 0]
@@ -200,7 +200,7 @@ State 10: <Ack(w1) line 302, col 5 to line 305, col 74 of module AgentTown>
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 /\ staleWrite = FALSE
 
-State 11: <Crash(w2) line 312, col 5 to line 318, col 60 of module AgentTown>
+State 11: <Crash line 312, col 5 to line 318, col 60 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 0
 /\ mover = [job |-> "none", ver |-> 0]
@@ -220,8 +220,9 @@ State 11: <Crash(w2) line 312, col 5 to line 318, col 60 of module AgentTown>
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 /\ staleWrite = FALSE
 
-46023 states generated, 16646 distinct states found, 7651 states left on queue.
+53656 states generated, 19327 distinct states found, 8725 states left on queue.
 The depth of the complete state graph search is 11.
-Finished in 03s at (2026-11-28 19:23:21)
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 8 and the 95th percentile is 5).
+Finished in 02s at (2026-11-28 19:47:43)
 Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=42373 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
 Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
