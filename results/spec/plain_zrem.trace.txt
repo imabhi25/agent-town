@@ -38,7 +38,7 @@ State 2: <DispatchXadd line 109, col 5 to line 113, col 72 of module AgentTown>
 /\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 
-State 3: <WorkerStep(w1) line 291, col 8 to line 291, col 57 of module AgentTown>
+State 3: <WorkerStep line 291, col 8 to line 291, col 57 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 0
 /\ mover = [job |-> "none", ver |-> 0]
@@ -57,7 +57,7 @@ State 3: <WorkerStep(w1) line 291, col 8 to line 291, col 57 of module AgentTown
 /\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 
-State 4: <Claim(w1) line 180, col 5 to line 200, col 59 of module AgentTown>
+State 4: <Claim line 180, col 5 to line 200, col 59 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 0
 /\ mover = [job |-> "none", ver |-> 0]
@@ -76,7 +76,7 @@ State 4: <Claim(w1) line 180, col 5 to line 200, col 59 of module AgentTown>
 /\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 
-State 5: <ScheduleRetry(w1) line 244, col 5 to line 250, col 72 of module AgentTown>
+State 5: <ScheduleRetry line 244, col 5 to line 250, col 72 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 0
 /\ mover = [job |-> "none", ver |-> 0]
@@ -95,7 +95,7 @@ State 5: <ScheduleRetry(w1) line 244, col 5 to line 250, col 72 of module AgentT
 /\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 
-State 6: <Zadd(w1) line 253, col 5 to line 257, col 65 of module AgentTown>
+State 6: <Zadd line 253, col 5 to line 257, col 65 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 1
 /\ mover = [job |-> "none", ver |-> 0]
@@ -114,7 +114,7 @@ State 6: <Zadd(w1) line 253, col 5 to line 257, col 65 of module AgentTown>
 /\ delayed = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 
-State 7: <Ack(w1) line 260, col 5 to line 263, col 74 of module AgentTown>
+State 7: <Ack line 260, col 5 to line 263, col 74 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 1
 /\ mover = [job |-> "none", ver |-> 0]
@@ -172,7 +172,7 @@ State 9: <MoverXadd line 129, col 5 to line 134, col 71 of module AgentTown>
 /\ delayed = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 
-State 10: <WorkerStep(w1) line 291, col 8 to line 291, col 57 of module AgentTown>
+State 10: <WorkerStep line 291, col 8 to line 291, col 57 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 1
 /\ mover = [job |-> "t2", ver |-> 1]
@@ -192,7 +192,7 @@ State 10: <WorkerStep(w1) line 291, col 8 to line 291, col 57 of module AgentTow
 /\ delayed = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 
-State 11: <Claim(w1) line 180, col 5 to line 200, col 59 of module AgentTown>
+State 11: <Claim line 180, col 5 to line 200, col 59 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 1
 /\ mover = [job |-> "t2", ver |-> 1]
@@ -212,7 +212,7 @@ State 11: <Claim(w1) line 180, col 5 to line 200, col 59 of module AgentTown>
 /\ delayed = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 
-State 12: <ScheduleRetry(w1) line 244, col 5 to line 250, col 72 of module AgentTown>
+State 12: <ScheduleRetry line 244, col 5 to line 250, col 72 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 1
 /\ mover = [job |-> "t2", ver |-> 1]
@@ -232,7 +232,7 @@ State 12: <ScheduleRetry(w1) line 244, col 5 to line 250, col 72 of module Agent
 /\ delayed = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 
-State 13: <Zadd(w1) line 253, col 5 to line 257, col 65 of module AgentTown>
+State 13: <Zadd line 253, col 5 to line 257, col 65 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 2
 /\ mover = [job |-> "t2", ver |-> 1]
@@ -252,7 +252,7 @@ State 13: <Zadd(w1) line 253, col 5 to line 257, col 65 of module AgentTown>
 /\ delayed = [t1 |-> 0, t2 |-> 2, t3 |-> 0]
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 
-State 14: <Ack(w1) line 260, col 5 to line 263, col 74 of module AgentTown>
+State 14: <Ack line 260, col 5 to line 263, col 74 of module AgentTown>
 /\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ zver = 2
 /\ mover = [job |-> "t2", ver |-> 1]
@@ -292,8 +292,9 @@ State 15: <MoverZrem line 137, col 5 to line 142, col 68 of module AgentTown>
 /\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
 /\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
 
-17860 states generated, 7614 distinct states found, 2774 states left on queue.
+17975 states generated, 7659 distinct states found, 2786 states left on queue.
 The depth of the complete state graph search is 15.
-Finished in 02s at (2026-11-26 19:02:10)
-Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=38291 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 6 and the 95th percentile is 4).
+Finished in 01s at (2026-11-28 19:35:37)
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=42373 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
 Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
