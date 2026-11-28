@@ -1,0 +1,531 @@
+Error: Temporal properties GoalFinishes and StreamDrains were violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+/\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> "none", t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 0
+/\ jobStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "none"]
+/\ outbox = {"t1", "t2"}
+/\ msgs = <<>>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ hb = (w1 :> TRUE @@ w2 :> TRUE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 2: <HeartbeatLapse(w1) line 321, col 5 to line 324, col 72 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> "none", t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 1
+/\ jobStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "none"]
+/\ outbox = {"t1", "t2"}
+/\ msgs = <<>>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> TRUE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 3: <HeartbeatLapse(w2) line 321, col 5 to line 324, col 72 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> "none", t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "none"]
+/\ outbox = {"t1", "t2"}
+/\ msgs = <<>>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 4: <DispatchXadd line 138, col 5 to line 142, col 72 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> "none", t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] )
+/\ disp = "t2"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "none"]
+/\ outbox = {"t1", "t2"}
+/\ msgs = <<[job |-> "t2", delivered |-> FALSE, acked |-> FALSE]>>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 5: <WorkerStep(w2) line 333, col 8 to line 333, col 57 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> "none", t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "claim", msg |-> 1, seen |-> {}, stale |-> FALSE] )
+/\ disp = "t2"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "none"]
+/\ outbox = {"t1", "t2"}
+/\ msgs = <<[job |-> "t2", delivered |-> TRUE, acked |-> FALSE]>>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 6: <Claim(w2) line 209, col 5 to line 229, col 59 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "complete", msg |-> 1, seen |-> {}, stale |-> FALSE] )
+/\ disp = "t2"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "queued", t2 |-> "running", t3 |-> "none"]
+/\ outbox = {"t1", "t2"}
+/\ msgs = <<[job |-> "t2", delivered |-> TRUE, acked |-> FALSE]>>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "queued", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 7: <Complete(w2) line 260, col 5 to line 265, col 72 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "ack", msg |-> 1, seen |-> {}, stale |-> FALSE] )
+/\ disp = "t2"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "none"]
+/\ outbox = {"t1", "t2"}
+/\ msgs = <<[job |-> "t2", delivered |-> TRUE, acked |-> FALSE]>>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 8: <DispatchCommit line 145, col 5 to line 149, col 70 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "ack", msg |-> 1, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "none"]
+/\ outbox = {"t1"}
+/\ msgs = <<[job |-> "t2", delivered |-> TRUE, acked |-> FALSE]>>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 9: <Ack(w2) line 302, col 5 to line 305, col 74 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "none"]
+/\ outbox = {"t1"}
+/\ msgs = <<[job |-> "t2", delivered |-> TRUE, acked |-> TRUE]>>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 10: <DispatchXadd line 138, col 5 to line 142, col 72 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] )
+/\ disp = "t1"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "none"]
+/\ outbox = {"t1"}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> FALSE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 11: <DispatchCommit line 145, col 5 to line 149, col 70 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "none"]
+/\ outbox = {}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> FALSE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 12: <WorkerStep(w2) line 333, col 8 to line 333, col 57 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> "none", t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "claim", msg |-> 2, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "none"]
+/\ outbox = {}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 13: <Claim(w2) line 209, col 5 to line 229, col 59 of module AgentTown>
+/\ outputs = [t1 |-> 0, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "complete", msg |-> 2, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "running", t2 |-> "succeeded", t3 |-> "none"]
+/\ outbox = {}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "queued", t2 |-> "succeeded", t3 |-> "pending"]
+/\ staleWrite = FALSE
+
+State 14: <Complete(w2) line 260, col 5 to line 265, col 72 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "ack", msg |-> 2, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ outbox = {"t3"}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+State 15: <Ack(w2) line 302, col 5 to line 305, col 74 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ outbox = {"t3"}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> TRUE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+State 16: <DispatchXadd line 138, col 5 to line 142, col 72 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] )
+/\ disp = "t3"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ outbox = {"t3"}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t3", delivered |-> FALSE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+State 17: <WorkerStep(w2) line 333, col 8 to line 333, col 57 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "claim", msg |-> 3, seen |-> {}, stale |-> FALSE] )
+/\ disp = "t3"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ outbox = {"t3"}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t3", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+State 18: <DispatchCommit line 145, col 5 to line 149, col 70 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "claim", msg |-> 3, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ outbox = {}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t3", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+State 19: <WorkerStep(w1) line 333, col 8 to line 333, col 57 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> "none"]
+/\ pc = ( w1 :> [step |-> "claim", msg |-> 3, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "claim", msg |-> 3, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ outbox = {}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t3", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+State 20: <Claim(w1) line 209, col 5 to line 229, col 59 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> w1]
+/\ pc = ( w1 :> [step |-> "complete", msg |-> 3, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "claim", msg |-> 3, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "running"]
+/\ outbox = {}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t3", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 1]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+State 21: <Claim(w2) line 209, col 5 to line 229, col 59 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> w2]
+/\ pc = ( w1 :> [step |-> "complete", msg |-> 3, seen |-> {}, stale |-> TRUE] @@
+  w2 :> [step |-> "complete", msg |-> 3, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "running"]
+/\ outbox = {}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t3", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 1]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+State 22: <Complete(w1) line 260, col 5 to line 265, col 72 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> w2]
+/\ pc = ( w1 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "complete", msg |-> 3, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "running"]
+/\ outbox = {}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t3", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 1]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+State 23: <WorkerStep(w1) line 333, col 8 to line 333, col 57 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> w2]
+/\ pc = ( w1 :> [step |-> "claim", msg |-> 3, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "complete", msg |-> 3, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "running"]
+/\ outbox = {}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t3", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 1]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+State 24: <Claim(w1) line 209, col 5 to line 229, col 59 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> w1]
+/\ pc = ( w1 :> [step |-> "complete", msg |-> 3, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "complete", msg |-> 3, seen |-> {}, stale |-> TRUE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "running"]
+/\ outbox = {}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t3", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 1]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+State 25: <Complete(w2) line 260, col 5 to line 265, col 72 of module AgentTown>
+/\ outputs = [t1 |-> 1, t2 |-> 1, t3 |-> 0]
+/\ zver = 0
+/\ mover = [job |-> "none", ver |-> 0]
+/\ perrs = 0
+/\ lockedBy = [t1 |-> w2, t2 |-> w2, t3 |-> w1]
+/\ pc = ( w1 :> [step |-> "complete", msg |-> 3, seen |-> {}, stale |-> FALSE] @@
+  w2 :> [step |-> "idle", msg |-> 0, seen |-> {}, stale |-> FALSE] )
+/\ disp = "none"
+/\ faults = 2
+/\ jobStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "running"]
+/\ outbox = {}
+/\ msgs = << [job |-> "t2", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t1", delivered |-> TRUE, acked |-> TRUE],
+   [job |-> "t3", delivered |-> TRUE, acked |-> FALSE] >>
+/\ token = (w1 :> 1 @@ w2 :> 1)
+/\ lockTok = [t1 |-> 1, t2 |-> 1, t3 |-> 1]
+/\ hb = (w1 :> FALSE @@ w2 :> FALSE)
+/\ delayed = [t1 |-> 0, t2 |-> 0, t3 |-> 0]
+/\ taskStatus = [t1 |-> "succeeded", t2 |-> "succeeded", t3 |-> "queued"]
+/\ staleWrite = FALSE
+
+Back to state 20: <WorkerStep(w2) line 333, col 8 to line 333, col 57 of module AgentTown>

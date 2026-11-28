@@ -50,6 +50,12 @@ VARIANTS = {
         '"Busy" = a worker with that name is alive (no lock token)',
         "liveness",
     ),
+    "no_fence": ("Writes are not conditional on the fencing token", "NoStaleWrite"),
+    "fenced_ack": ("A worker refused by the fence XACKs anyway", "NoLostJob"),
+    "no_beat_fairness": (
+        "Heartbeats may stay down for ever (no fairness on Beat)",
+        "liveness",
+    ),
 }
 # The two variants that were the real code before the model found the bugs.
 FOUND_BUGS = {"plain_zrem", "name_only_heartbeat"}

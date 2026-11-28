@@ -23,8 +23,8 @@ smallest graph where two siblings finish into one dependent), 2 workers, and:
 |---|---|
 | `DispatchXadd`, `DispatchCommit`, `DispatcherCrash` | `publish_pending` in `app/dispatcher.py`: XADD, then mark the outbox row published |
 | `Read`, `Reclaim` | `XREADGROUP >` and `XAUTOCLAIM` in `worker_loop` |
-| `Claim` | `_claim` (one transaction with the job row lock: finished / busy / claimed), then the provider call, which may fail (retryable) |
-| `Complete` | `_complete` + `complete_task` + `advance_goal`: one transaction that also queues dependents |
+| `Claim` | `_claim` (one transaction with the job row lock: finished / busy / claimed, `fence + 1`), then the provider call, which may fail (retryable) |
+| `Complete` | `_complete` + `complete_task` + `advance_goal`: one transaction that also queues dependents; nothing if the fence has moved on (`_fenced_out`: no XACK) |
 | `ScheduleRetry`, `Zadd`, `Ack` | `_schedule_retry`, then ZADD to the delayed set, then XACK |
 | `MoverXadd`, `MoverZrem`, `MoverCrash` | `move_due_jobs`: XADD, then remove the delayed entry |
 | `Crash`, `HeartbeatLapse`, `Beat` | SIGKILL followed by a restart under the same name (new lock token); a heartbeat key expiring while the process still runs (which, to other workers, is also what a worker that stays down looks like) |
@@ -55,6 +55,7 @@ in turn, and TLC must find a counterexample. The traces are in `results/spec/`.
 - `no_goal_lock`: finish a task without `SELECT ... FOR UPDATE` on the goal. `t1` and `t2` finish
   at the same time, each transaction reads the other as still queued, and `t3` is never queued.
 - `plain_zrem` and `name_only_heartbeat`: these were the real code. The model found both bugs.
+- `no_fence` and `fenced_ack`: see "Fencing tokens for stalled workers" below.
 
 ## Two bugs the model found
 **1. The retry mover could lose a job.** `move_due_jobs` did XADD, then a plain `ZREM`. Between
@@ -74,9 +75,45 @@ neither job finishes. In the real system the random scheduling would usually bre
 nothing guaranteed it would.
 *Fix:* every worker start gets a fresh **lock token**. The heartbeat carries it and `_claim`
 stores it on the job (`jobs.lock_token`, migration 008). A job counts as busy only if the holder's
-heartbeat carries the same token that took the lock. This is the same idea as a fencing token.
+heartbeat carries the same token that took the lock. (This identifies a worker *incarnation*; it is
+not a fencing token, which must only go up. That came next, below.)
 
 Both have regression tests in `tests/test_spec_findings.py`. Both tests fail on the old code.
+
+## Fencing tokens for stalled workers
+A heartbeat lapse does not mean the worker is dead: a long GC pause or a frozen VM stops the
+heartbeat while the worker still runs. The model already allowed this (`HeartbeatLapse` leaves the
+worker where it was), and another worker could then take the job over. What the model did not
+check was what the first worker does when it carries on. It could still complete the job or
+schedule a retry on a job that now belonged to someone else.
+
+The code now has a fencing token: `jobs.fence` goes up by one on every claim (migration 009), the
+worker keeps the value it got, and complete, retry and bury are conditional on it still being the
+current one. In the model, `Claim` stores the new `fence` in the worker's `pc`, and `Complete`,
+`CompleteCommit` and `ScheduleRetry` write nothing when the tokens differ. A history variable
+records any write by a superseded attempt, and `NoStaleWrite` says that never happens.
+
+Two broken variants, each with its own counterexample:
+- `no_fence`: writes are not conditional on the token. One heartbeat lapse is enough: `w1` claims,
+  its heartbeat lapses, `w2` takes the job over, and `w1` completes it anyway (8 steps).
+- `fenced_ack`: the refused worker acknowledges its message anyway. XAUTOCLAIM moved that same
+  message to the new holder, so the ack removes the only pending copy; if the new holder then
+  crashes, nothing is left to run the job (`NoLostJob`, 11 steps). That is why a fenced-out worker
+  leaves the message alone (`_fenced_out` in `app/worker.py`).
+
+Tests: `tests/test_fencing.py` (4 of them fail without the fence check).
+
+**What the model found: fencing costs liveness when heartbeats never come back.** The first run of
+the design with fencing failed `GoalFinishes` with 2 faults: both workers' heartbeats lapse and
+stay down while both keep running. Each then sees the other as dead, takes `t3` over and fences the
+other out, and they can keep doing that for ever without either committing (a 25-step lasso).
+Without fencing this case still finished, but only because a superseded attempt was allowed to
+write. This is the usual trade: the fence makes safety hold whatever the failure detector says,
+and liveness then needs the detector to be right eventually. The spec states that as weak fairness
+on `Beat` (a running worker's heartbeat is a separate task and does come back), and the
+`no_beat_fairness` variant keeps the counterexample. In real time the livelock also needs every
+attempt to run longer than the lease (15 s) while no heartbeat gets through; `provider_timeout` is
+30 s, so it is unlikely but not ruled out.
 
 ## Limits
 This is a model, not the code: a mismatch between the two would not be caught (the action table

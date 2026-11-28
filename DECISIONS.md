@@ -386,3 +386,41 @@ against the real API, workers, Postgres and Redis, with nothing intercepted.
 
 **A wake-up the visitor can read.** The wake window is now 3 minutes instead of 1, so a slow cold start still ends in live mode on its own, and a note under the pill counts the seconds ("Waking the free server (42s). This usually takes under 2 minutes; the recorded trace plays meanwhile."). After 3 minutes the note says it is still trying every 15 seconds. The recorded trace plays the whole time, so the page is never empty. `HealthMonitor.start()` now always notifies listeners, because the note needs the new start time even when the state was already "waking".
 
+
+## Fencing tokens for stalled workers
+The problem: a lease is a guess that the holder is dead. A worker can stall (a long GC pause, a
+frozen VM, a network partition) long enough for its heartbeat to lapse, so another worker takes
+the job over with `XAUTOCLAIM`, and then the first worker wakes up and carries on. Before this
+change its late writes were only guarded by `status NOT IN ('succeeded', 'dead')`, which does not
+care who writes. Concretely: a late 400 from the stalled worker buried a job (dead, DLQ entry,
+goal failed) while its replacement was about to finish it; a late 500 put a running job back in
+the delayed set, so the mover would start a third run; and a late success won the commit over the
+attempt that actually held the job.
+- **A counter that only goes up.** `jobs.fence` is incremented by every claim, in the claim's
+  transaction, and returned to the worker (migration 009). `attempts` looked like it would do, but
+  a DLQ replay resets it, which would let a pre-replay worker's number match again (ABA). A UUID
+  per claim would also detect "not mine any more", but a number can be compared by an outside
+  service that only remembers the highest one it has seen.
+- **Checked on every write, not only on commit.** `_complete`, `_schedule_retry`, `_bury` and the
+  progress event all add `AND fence = $n`. A write that matches nothing is either "the job already
+  finished" or "a newer attempt holds it"; `_fenced_out` tells them apart.
+- **A fenced-out worker does not XACK.** The new holder usually got the job through `XAUTOCLAIM`,
+  which keeps the message id, so the stalled worker's ack would remove the new holder's only
+  pending copy, and a crash of the new holder would lose the job. The TLA+ model checks this
+  (`fenced_ack` fails `NoLostJob` in 11 steps). It records `job.fenced` instead.
+- **Tool calls get two headers.** `Idempotency-Key` is the job id, the same for every attempt, so
+  a service that already did the work answers a repeated call from a takeover with the first
+  result. `X-Fencing-Token` lets it refuse a call from a superseded attempt. Both are needed: the
+  key stops the double charge when the old attempt went first, the token stops the old attempt
+  when it comes second. `FencedLedger` is a reference receiver, used by the mock provider in tests.
+  LLM calls have no side effect, so Gemini is not sent them.
+- **Safety first, and what that costs.** TLC found that with fencing, two workers whose
+  heartbeats lapse and never come back can take a job from each other for ever, each fencing the
+  other out before it commits. Without fencing the old attempt would just have written. We keep
+  the fence (a wrong failure detector must not corrupt results) and state the assumption instead:
+  a running worker's heartbeat comes back eventually. The `no_beat_fairness` variant keeps the
+  counterexample. Making `provider_timeout` shorter than the lease would rule it out in real time,
+  but would cut slow Gemini calls short, so it is left as is.
+- **What it does not do.** It does not stop the stalled worker from *running*: the provider call
+  can still happen twice. It cannot protect a tool that ignores the headers. Delivery is still
+  at-least-once; fencing makes sure only the current attempt's outcome counts.
