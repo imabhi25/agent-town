@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createApi, parseConfig, type PublicConfig } from "./api";
+import { ChaosDemoController, isDemoActive } from "./chaosDemo";
+import { ChaosDemoBanner } from "./ChaosDemoBanner";
 import { CityMap } from "./CityMap";
 import { defaultView, parseViewOverride, prefersReducedMotion, supportsWebGL2, type ViewMode } from "./city3d/webgl";
 import { Connection } from "./connection";
@@ -63,6 +65,22 @@ export function App() {
     return () => ctl.dispose();
   }, [ctl]);
 
+  const chaosDemo = useMemo(
+    () =>
+      new ChaosDemoController({
+        api,
+        store: ctl.deps.store,
+        now: () => Date.now(),
+        setInterval: (fn, ms) => window.setInterval(fn, ms),
+        clearInterval: (id) => window.clearInterval(id as number),
+        reportError: (r) => ctl.report(r),
+      }),
+    [api, ctl],
+  );
+  useEffect(() => () => chaosDemo.dispose(), [chaosDemo]);
+  const demo = useSyncExternalStore(chaosDemo.subscribe, chaosDemo.getState);
+  const pendingLiveDemo = useRef(false);
+
   // Which planner the backend runs. Unknown until it answers; the free-text box needs "gemini".
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const webgl2 = useMemo(() => supportsWebGL2(), []);
@@ -82,6 +100,33 @@ export function App() {
     };
   }, [ui.health, config]);
   const store = useSyncExternalStore(ctl.deps.store.subscribe, ctl.deps.store.getView);
+  useEffect(() => {
+    if (!pendingLiveDemo.current) return;
+    if (ui.mode === "live" && store.status === "open") {
+      pendingLiveDemo.current = false;
+      void chaosDemo.start({ mode: ui.mode, health: ui.health, socketOpen: true });
+    } else if (ui.mode === "recorded" && ui.health !== "connected") {
+      pendingLiveDemo.current = false;
+    }
+  }, [chaosDemo, store.status, ui.health, ui.mode]);
+
+  const demoRunning = isDemoActive(demo.step);
+  const demoDisabled =
+    demoRunning ||
+    (ui.mode === "live" && store.status !== "open") ||
+    (ui.mode === "recorded" && ui.health !== "connected");
+  const demoTitle = demoRunning
+    ? "Guided chaos demo is currently running."
+    : ui.mode === "recorded"
+      ? ui.health === "connected"
+        ? "Recorded replay active. Click to switch to Live mode and run the guided chaos demo."
+        : ui.health === "waking"
+          ? "Currently in recorded-replay mode while the live backend wakes up. Switch to Live once connected."
+          : "Currently in recorded-replay mode because the live backend is offline. Switch to Live when connected."
+      : store.status !== "open"
+        ? "Connecting to the live event stream…"
+        : "Submit a goal, kill a worker mid-job, watch XAUTOCLAIM recovery, and approve to finish.";
+
   const actions = {
     selectPreset: (id: string) => void ctl.selectPreset(id),
     goLive: () => ctl.goLive(),
@@ -91,6 +136,10 @@ export function App() {
     restart: () => ctl.restart(),
     setSpeed: (s: number) => ctl.setSpeed(s),
     submitPrompt: (t: string) => ctl.submitPrompt(t),
+  };
+
+  const startDemo = () => {
+    void chaosDemo.start({ mode: ui.mode, health: ui.health, socketOpen: store.status === "open" });
   };
 
   return (
@@ -123,6 +172,16 @@ export function App() {
             2D
           </button>
         </div>
+        <button
+          type="button"
+          className="chaos-demo-btn"
+          data-testid="run-chaos-demo"
+          disabled={demoDisabled}
+          title={demoTitle}
+          onClick={startDemo}
+        >
+          {demoRunning ? "Demo Running…" : "Run Chaos Demo"}
+        </button>
         <span className="muted" data-testid="mode">
           {ui.mode === "live"
             ? store.status === "open"
@@ -142,6 +201,23 @@ export function App() {
           {viewNotice}
         </p>
       )}
+      <ChaosDemoBanner
+        demo={demo}
+        onCancel={() => {
+          pendingLiveDemo.current = false;
+          chaosDemo.cancel();
+        }}
+        onReset={() => {
+          pendingLiveDemo.current = false;
+          chaosDemo.reset();
+        }}
+        onRunAgain={startDemo}
+        onSwitchToLive={() => {
+          pendingLiveDemo.current = true;
+          chaosDemo.reset();
+          ctl.goLive();
+        }}
+      />
       <CityMap
         view={view}
         onViewFail={(why) => {
@@ -152,6 +228,7 @@ export function App() {
         api={api}
         off={ui.liveOffReason}
         notify={(r) => ctl.report(r)}
+        spotlightApproval={demo.step === "approval"}
         sidebar={
           <>
             <PresetPicker ui={ui} a={actions} />

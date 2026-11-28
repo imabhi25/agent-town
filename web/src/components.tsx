@@ -115,14 +115,16 @@ export function ApprovalCards(props: {
   api: Api;
   notify: Notify;
   off?: string;
+  spotlight?: boolean;
 }) {
-  const { approvals, api, notify } = props;
+  const { approvals, api, notify, spotlight = false } = props;
   const off = props.off ?? "";
   if (approvals.length === 0) return null;
   return (
-    <div className="approvals" role="region" aria-label="Approvals needed">
+    <div className={spotlight ? "approvals spotlight" : "approvals"} role="region" aria-label="Approvals needed">
       {approvals.map((a) => (
         <article className="card" key={a.taskId}>
+          {spotlight && <span className="spotlight-tag">Guided Demo · Click Approve</span>}
           <h3>Approval needed</h3>
           <p>{a.name}</p>
           <div className="row">

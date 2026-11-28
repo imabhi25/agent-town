@@ -207,3 +207,136 @@ button:disabled:hover { background: #fff; }
   .map3d { aspect-ratio: 16 / 10; }
 }
 progress { accent-color: #9b7fe0; }
+
+/* Guided Chaos Demo CTA, step banner, and approval spotlight */
+.chaos-demo-btn {
+  background: var(--apricot);
+  border-color: var(--ink);
+  font-weight: 600;
+  min-height: 30px;
+  padding: 2px 12px;
+}
+.chaos-demo-btn:hover:not(:disabled) {
+  background: #f5c882;
+}
+.chaos-demo-btn:disabled {
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.demo-banner {
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  display: grid;
+  gap: 8px;
+}
+.demo-banner.complete {
+  background: #eff9f1;
+  border-color: #2f6b45;
+}
+.demo-banner.error {
+  background: #fdeef0;
+  border-color: #9b2833;
+}
+.demo-banner.approval {
+  background: #f5effe;
+  border-color: var(--focus);
+}
+.demo-banner.prompt_live {
+  background: #fdf4e7;
+  border-color: var(--orange);
+}
+.demo-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.demo-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.demo-steps li {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+}
+.demo-steps li.active {
+  background: var(--apricot);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.demo-steps li.done {
+  background: var(--sage);
+  border-color: #6cc788;
+  color: #245736;
+}
+.demo-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.demo-actions button {
+  min-height: 30px;
+  padding: 2px 10px;
+  font-size: 0.85rem;
+}
+.demo-body {
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+.demo-body p {
+  margin: 0;
+}
+.demo-recovering {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.recovery-timer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--apricot);
+  border: 1px solid var(--ink);
+  white-space: nowrap;
+}
+
+@keyframes spotlight-pulse {
+  0%, 100% { box-shadow: 0 0 0 4px rgba(91, 127, 214, 0.3), 0 6px 16px rgba(74, 68, 88, 0.28); }
+  50% { box-shadow: 0 0 0 8px rgba(91, 127, 214, 0.45), 0 8px 20px rgba(74, 68, 88, 0.35); }
+}
+.approvals.spotlight .card {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 4px rgba(91, 127, 214, 0.35), 0 6px 16px rgba(74, 68, 88, 0.28);
+  animation: spotlight-pulse 1.6s ease-in-out infinite;
+}
+.spotlight-tag {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--focus);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+@media (prefers-reduced-motion: reduce) {
+  .approvals.spotlight .card { animation: none; }
+}

@@ -34,6 +34,7 @@ interface Props {
   off?: string; // why the live controls are disabled ("" = enabled)
   notify?: (r: ApiResult) => void; // lets the page show 429s; default: a local notice line
   sidebar?: ReactNode; // shown above the pipeline in the right-hand column (presets, playback, prompt)
+  spotlightApproval?: boolean;
 }
 
 interface Overlay {
@@ -58,7 +59,7 @@ declare global {
   }
 }
 
-export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, off = "", notify: report, sidebar }: Props) {
+export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, off = "", notify: report, sidebar, spotlightApproval = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const stateRef = useRef(state);
   stateRef.current = state; // the renderer reads the latest store state each frame
@@ -141,7 +142,7 @@ export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, o
               </Boundary3D>
             </div>
           )}
-          <ApprovalCards approvals={overlay.approvals} api={api} notify={notify} off={off} />
+          <ApprovalCards approvals={overlay.approvals} api={api} notify={notify} off={off} spotlight={spotlightApproval} />
         </div>
         <Legend summary={overlay.summary} />
         {notice && (
