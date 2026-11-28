@@ -38,6 +38,7 @@ async def _clean_redis(r) -> None:
         "circuit:*",
         "goals:live:*",
         "budget:redis:*",
+        "reconcile:*",
     ):
         keys = [k async for k in r.scan_iter(match=pattern)]
         if keys:
