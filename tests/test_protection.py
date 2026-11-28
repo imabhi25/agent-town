@@ -179,7 +179,7 @@ async def test_worker_clamps_latency_even_if_a_payload_slips_through(client, poo
     seen = []
 
     class Spy(MockLLM):
-        async def complete(self, prompt, *, mode=None, latency=None):
+        async def complete(self, prompt, *, mode=None, latency=None, **kwargs):
             seen.append(latency)
             return {"text": "ok"}
 

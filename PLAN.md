@@ -35,6 +35,8 @@
 - [x] Chaos campaign: worker/dispatcher processes and Redis killed with SIGKILL, Postgres-only checker, deliberately broken XACK-before-commit mode it must catch, README numbers generated from `results/chaos/campaign.jsonl`, small campaign in CI (#26)
 - [x] Engine benchmark with worker processes: throughput and p50/p95/p99 per worker count, recovery time after kill -9, README tables generated from `results/bench/engine.jsonl`; README rewritten to lead with the guarantee and numbers
 
+- [x] TLA+ model of delivery + task graph checked by TLC in CI, broken variants must fail; fixed the two bugs it found (retry-mover ZREM race, restarted-worker livelock via lock tokens)
+
 ## MVP done when
 Live URL; a prompt produces a plan and agents visibly work; kill-worker test passes in CI; benchmark numbers in README; demo works without Gemini quota (mock fallback).
 
@@ -173,3 +175,11 @@ the Foreman turns toward the latest event, and the lamps brighten when the goal 
 is laid out and lit like the owner's mockup (square, fountain, town hall, cobbled street loop,
 blocks of cottages, pines, lamps, diamond view, no path arrows). Recorded traces re-recorded with
 progress events.
+
+## Fencing tokens for stalled workers (done)
+A worker that stalls past its lease (heartbeat lapses while it still runs) and wakes after another
+worker took its job over must not act on the job. Every claim bumps `jobs.fence`; complete, retry,
+bury and progress writes are conditional on it; a fenced-out worker records `job.fenced` and does
+not XACK. Tool calls get `Idempotency-Key` (job id) and `X-Fencing-Token`. Tests in
+`tests/test_fencing.py`; the TLA+ model gains `NoStaleWrite` and the `no_fence` / `fenced_ack`
+variants. Reasoning in DECISIONS.md.

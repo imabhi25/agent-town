@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from enum import StrEnum
 
 from app.config import settings
+from app.fencing import Fence, FencedLedger, StaleFenceError
 
 
 class FailureMode(StrEnum):
@@ -46,8 +47,13 @@ class MockLLM:
         min_latency: float | None = None,
         max_latency: float | None = None,
         rng: random.Random | None = None,
+        tool: FencedLedger | None = None,
     ):
         self.failure_rate = failure_rate
+        # A stand-in for an external tool with side effects (webhook, payment): when set, a
+        # successful call with a fence goes through it, with the Idempotency-Key and fencing
+        # token headers. None (the default) = a plain LLM call with no side effects.
+        self.tool = tool
         self.min_latency = settings.mock_min_latency if min_latency is None else min_latency
         self.max_latency = settings.mock_max_latency if max_latency is None else max_latency
         self.rng = rng or random.Random()
@@ -65,6 +71,7 @@ class MockLLM:
         mode: FailureMode | str | None = None,
         latency: float | None = None,
         on_progress: ProgressFn | None = None,
+        fence: Fence | None = None,
     ) -> dict:
         """Return a deterministic JSON-serialisable result, or raise like a real provider would.
 
@@ -72,6 +79,7 @@ class MockLLM:
         `on_progress` (a goal's task job): the call takes `settings.task_build_seconds` unless
         `latency` says otherwise, split into PROGRESS_STEPS sleeps, and reports the percentage
         done after each sleep but the last (100% is the job.succeeded event).
+        `fence`: the attempt this call belongs to; only used when `tool` is set.
         """
         if on_progress is None:
             if latency is None:
@@ -102,4 +110,11 @@ class MockLLM:
             await asyncio.sleep(3600)  # cancelled by the caller's asyncio.wait_for
         if mode is FailureMode.TIMEOUT:
             raise TimeoutError("mock provider timed out")
-        return {"text": f"[mock] result for: {prompt[:60]}"}
+        result = {"text": f"[mock] result for: {prompt[:60]}"}
+        if self.tool is not None and fence is not None:
+            try:
+                return self.tool.call(fence.headers(), result)
+            except StaleFenceError as e:
+                # What a fence-aware service answers: 409 Conflict. Not retryable.
+                raise ProviderError(409, str(e)) from e
+        return result

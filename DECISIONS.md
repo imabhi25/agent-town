@@ -76,7 +76,7 @@ The row lock makes two workers claiming at once take turns, so the second always
 
 **Mock planner and the cap.** `MockPlanner` returns a fixed diamond plan with an approval task at the end, so tests and the demo exercise parallel tasks, ordering and approvals with no API. It is used when there is no key, and when the daily cap is hit. The cap (`app/budget.py`) is one Redis counter per UTC day, incremented atomically BEFORE each call, so concurrent workers cannot overshoot. Every Gemini call counts, including the retry. A refused call also increments the counter, which only makes it read a little above the limit. Default 50/day (`GEMINI_DAILY_CAP`).
 
-**Adaptations.** The `tasks` table had no description, so migration 004 adds `tasks.description` and `tasks.key` (the planner's id, for display), plus `goals.plan_source` (gemini | mock | fallback) and `goals.planned_at`. The conftest Redis fixture now also clears the daily counters. The planner has no tests against real Gemini by design (CLAUDE.md): the tests use a fake client with the same `aio.models.generate_content` shape and assert the request asks for JSON with `response_schema=PlanModel`.
+**Adaptations.** The `tasks` table had no description, so migration 004 adds `tasks.description` and `tasks.key` (the planner's id, for display), plus `goals.plan_source` (gemini | mock | fallback) and `goals.planned_at`. The conftest Redis fixture now also clears the daily counters. The planner has no tests against real Gemini by design (see AGENTS.md): the tests use a fake client with the same `aio.models.generate_content` shape and assert the request asks for JSON with `response_schema=PlanModel`.
 
 **Not yet done (later steps).** Enqueueing tasks (step 2), the same cap for worker LLM calls (step 4).
 
@@ -344,6 +344,21 @@ one material that lights when the task succeeds, a steep gable roof, a chimney a
 
 **README order.** The README now opens with the guarantee and the generated headline numbers, then the live demo, then how it works, then the evidence (chaos campaign, benchmarks), then one Limitations section that collects every caveat. All numbers in the README come from `results/` through the two report scripts, and tests fail if they drift.
 
+## TLA+ model: checking the protocol exhaustively, not just by sampling
+**Why a model on top of the chaos campaign.** The campaign runs the real code under real crashes, but it only sees the interleavings that happen to occur. Bugs in a delivery protocol hide in narrow windows: between two Redis commands, or between two transactions. TLC explores every interleaving of a small model (2 workers, a 3-task diamond, a few crashes and provider errors) and checks the invariants in every reachable state. The two approaches cover each other's weak spots: the model can be wrong about the code, and the campaign can miss a rare window.
+
+**Why TLA+ and not a hand-written simulator.** TLA+ is the standard tool for this (used for DynamoDB, S3 and Azure Cosmos DB), and TLC checks liveness ("the goal always finishes") as well as safety. A homemade checker would have to be trusted on its own.
+
+**What a step is.** One Postgres transaction is one atomic step, because that is what a transaction guarantees. One Redis command is one step, so a crash can land between any two. Time is left out: "the lease ran out" is just "a reclaim may happen now". That allows more behaviours than real clocks do, so the model can only be stricter than reality.
+
+**Broken variants are part of the check.** Each design choice (ack after commit, the goal row lock, the conditional ZREM, the lock token) can be switched off by a constant, and `scripts/check_spec.py` fails unless TLC reports the expected counterexample for each one. This shows that every property depends on a design choice, and that the model is not passing trivially.
+
+**What it found.** Two real bugs, both fixed, each with a regression test (`tests/test_spec_findings.py`):
+- *Retry mover race.* `move_due_jobs` did XADD then a plain `ZREM`. If a worker rescheduled the job in between (it failed again and `ZADD`ed a later score), the `ZREM` deleted the new entry and the job was stranded in `retrying`. Fix: a Lua script removes the entry only if its score is still the one the mover read.
+- *Restarted-worker livelock.* "Busy" meant "a worker with that name has a heartbeat", and names are reused after a restart. A restarted worker looked like it was still running its old job, so other workers left that job alone. Fix: a lock token per worker start, carried by the heartbeat and stored on the job (`jobs.lock_token`). A job counts as busy only when the tokens match. This is a fencing-token idea. Rows locked before the migration fall back to the name check.
+
+**Why liveness needed fairness.** "Every goal finishes" can only hold if correct components keep taking steps and faults stop at some point. The spec states this as weak fairness on every non-fault action and a fixed fault budget. The livelock above is exactly a behaviour where every component keeps stepping and the goal still never finishes, which is why it counts as a bug and not as bad luck.
+
 ## Full-stack end-to-end tests
 The existing Playwright tests play the server themselves (a mocked WebSocket), which is fast and
 lets them test exact UI states, but it cannot catch a break between the page and the engine: a
@@ -371,6 +386,44 @@ against the real API, workers, Postgres and Redis, with nothing intercepted.
 
 **A wake-up the visitor can read.** The wake window is now 3 minutes instead of 1, so a slow cold start still ends in live mode on its own, and a note under the pill counts the seconds ("Waking the free server (42s). This usually takes under 2 minutes; the recorded trace plays meanwhile."). After 3 minutes the note says it is still trying every 15 seconds. The recorded trace plays the whole time, so the page is never empty. `HealthMonitor.start()` now always notifies listeners, because the note needs the new start time even when the state was already "waking".
 
+
+## Fencing tokens for stalled workers
+The problem: a lease is a guess that the holder is dead. A worker can stall (a long GC pause, a
+frozen VM, a network partition) long enough for its heartbeat to lapse, so another worker takes
+the job over with `XAUTOCLAIM`, and then the first worker wakes up and carries on. Before this
+change its late writes were only guarded by `status NOT IN ('succeeded', 'dead')`, which does not
+care who writes. Concretely: a late 400 from the stalled worker buried a job (dead, DLQ entry,
+goal failed) while its replacement was about to finish it; a late 500 put a running job back in
+the delayed set, so the mover would start a third run; and a late success won the commit over the
+attempt that actually held the job.
+- **A counter that only goes up.** `jobs.fence` is incremented by every claim, in the claim's
+  transaction, and returned to the worker (migration 009). `attempts` looked like it would do, but
+  a DLQ replay resets it, which would let a pre-replay worker's number match again (ABA). A UUID
+  per claim would also detect "not mine any more", but a number can be compared by an outside
+  service that only remembers the highest one it has seen.
+- **Checked on every write, not only on commit.** `_complete`, `_schedule_retry`, `_bury` and the
+  progress event all add `AND fence = $n`. A write that matches nothing is either "the job already
+  finished" or "a newer attempt holds it"; `_fenced_out` tells them apart.
+- **A fenced-out worker does not XACK.** The new holder usually got the job through `XAUTOCLAIM`,
+  which keeps the message id, so the stalled worker's ack would remove the new holder's only
+  pending copy, and a crash of the new holder would lose the job. The TLA+ model checks this
+  (`fenced_ack` fails `NoLostJob` in 11 steps). It records `job.fenced` instead.
+- **Tool calls get two headers.** `Idempotency-Key` is the job id, the same for every attempt, so
+  a service that already did the work answers a repeated call from a takeover with the first
+  result. `X-Fencing-Token` lets it refuse a call from a superseded attempt. Both are needed: the
+  key stops the double charge when the old attempt went first, the token stops the old attempt
+  when it comes second. `FencedLedger` is a reference receiver, used by the mock provider in tests.
+  LLM calls have no side effect, so Gemini is not sent them.
+- **Safety first, and what that costs.** TLC found that with fencing, two workers whose
+  heartbeats lapse and never come back can take a job from each other for ever, each fencing the
+  other out before it commits. Without fencing the old attempt would just have written. We keep
+  the fence (a wrong failure detector must not corrupt results) and state the assumption instead:
+  a running worker's heartbeat comes back eventually. The `no_beat_fairness` variant keeps the
+  counterexample. Making `provider_timeout` shorter than the lease would rule it out in real time,
+  but would cut slow Gemini calls short, so it is left as is.
+- **What it does not do.** It does not stop the stalled worker from *running*: the provider call
+  can still happen twice. It cannot protect a tool that ignores the headers. Delivery is still
+  at-least-once; fencing makes sure only the current attempt's outcome counts.
 
 ## Chaos campaign: Redis losing all its data
 **The fault.** A "wipe" kills Redis with SIGKILL, deletes its AOF files and restarts it empty: the jobs stream, the consumer group with every pending entry, the delayed (retry) set and the heartbeats are gone at once. That is what a free-tier reset, an accidental `FLUSHALL` or a lost disk does. The campaign injects it at random next to the other faults (3% of faults by default), so wipes land while workers are mid-job, while retries are waiting and while the dispatcher is publishing.
