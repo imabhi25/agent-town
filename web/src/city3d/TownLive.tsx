@@ -9,7 +9,7 @@ import { Html } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { formatWorkerName } from "../eventFeed";
+import { agentLabel, districtTitle } from "../agentPersonas";
 import { C, WORKER_TAG_COLORS, ZONE_COLORS } from "./palette3d";
 import { LAYOUT, type SlotSpec, zoneLabelAt } from "./town";
 import type { BuildingStatus, TaskView, TownModel, WorkerView } from "./townModel";
@@ -232,17 +232,17 @@ function Building({ task, slot, color }: { task: TaskView; slot: SlotSpec; color
         </group>
       )}
 
-      {/* Compact status chip on active/recovering/waiting lots */}
+      {/* Compact status chip anchored low in front of the lot so worker cursor tags above never overlap */}
       {(task.status === "running" || task.status === "retrying" || task.status === "awaiting_approval" || task.status === "dead") && (
-        <Html position={[0, h + 1.15, 0]} center zIndexRange={[10, 0]} className={`label3d small ${recovering ? "recovering" : task.status}`}>
+        <Html position={[0, 0.34, s * 0.52]} center zIndexRange={[10, 0]} className={`label3d small ${recovering ? "recovering" : task.status}`}>
           {recovering ? (
             <span>XAUTOCLAIM · recovering</span>
           ) : task.status === "running" ? (
-            <span className="pct3d">{Math.round(task.progress * 100)}%</span>
+            <span className="lot-title3d">{task.name}</span>
           ) : task.status === "retrying" ? (
             <RetryLabel task={task} />
           ) : task.status === "dead" ? (
-            <span>DLQ · dead</span>
+            <span>DLQ · paused</span>
           ) : (
             <span>Approval needed</span>
           )}
@@ -345,17 +345,21 @@ function Worker({ view, model, order, onTap }: { view: WorkerView; model: TownMo
       <mesh ref={spark} geometry={GEO.spark} position={[0.33, 0.3, 0.45]} visible={false}>
         <meshStandardMaterial color="#fbbf24" emissive="#f59e0b" emissiveIntensity={2} toneMapped={false} />
       </mesh>
-      {/* Figma-style colored cursor nametag: full name beside active lot, compact badge in plaza */}
+      {/* Figma-style colored cursor nametag: stair-stepped by slot inside each district so adjacent workers never overlap */}
       <Html
-        position={[0, view.taskId ? 1.72 : 1.58, 0]}
+        position={[0, view.taskId ? 2.1 + ((task?.slot ?? order) % 3) * 0.55 : 1.48 + (order % 4) * 0.38, 0]}
         center
         zIndexRange={[12, 0]}
       >
-        <span className={view.taskId ? "worker-tag" : "worker-tag idle"} style={{ background: tagColor }} title={`${formatWorkerName(view.id)} (click to kill)`}>
+        <span
+          className={view.taskId ? "worker-tag" : "worker-tag idle"}
+          style={{ background: tagColor }}
+          title={`${agentLabel(view.id, task?.role)} (click to kill)`}
+        >
           <svg width="9" height="9" viewBox="0 0 12 12" aria-hidden="true">
             <path d="M1 1l4 10 1.8-4.2L11 5 1 1z" fill="currentColor" />
           </svg>
-          {view.taskId ? formatWorkerName(view.id) : `W${view.id.replace(/\D+/g, "") || order + 1}`}
+          {agentLabel(view.id, task?.role)}
         </span>
       </Html>
     </group>
@@ -373,17 +377,26 @@ export function TownLive({ model, onWorkerTap }: { model: TownModel; onWorkerTap
       {workers.map((w, i) => (
         <Worker key={w.id} view={w} model={model} order={i} onTap={onWorkerTap} />
       ))}
-      {model.zones.map((z) => {
-        const spec = LAYOUT.zones[z.zone - 1];
-        const names = model.tasks.filter((t) => t.zone === z.zone).map((t) => t.name);
-        return (
-          <Html key={spec.id} position={zoneLabelAt(spec)} center zIndexRange={[10, 0]} className="label3d zone">
-            <b className="badge" style={{ background: ZONE_COLORS[z.zone - 1] }}>{z.zone}</b>
-            <strong>{names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0] ?? `Stage ${z.zone}`}</strong>
-            <span className="count3d">{z.built}/{z.tasks}</span>
-          </Html>
-        );
-      })}
+      {(() => {
+        const seen = new Set<string>();
+        return model.zones.map((z) => {
+          const spec = LAYOUT.zones[z.zone - 1];
+          const names = model.tasks.filter((t) => t.zone === z.zone).map((t) => t.name);
+          const done = z.tasks > 0 && z.built === z.tasks;
+          const dupGroup = Boolean(z.label && seen.has(z.label));
+          if (z.label) seen.add(z.label);
+          const title = dupGroup && names.length === 1
+            ? names[0]
+            : z.label || (names.length === 1 ? names[0] : districtTitle(z.zone));
+          return (
+            <Html key={spec.id} position={zoneLabelAt(spec)} center zIndexRange={[10, 0]} className="label3d zone">
+              <span className="zone-dot" style={{ background: ZONE_COLORS[z.zone - 1] }} aria-hidden="true" />
+              <strong>{title}</strong>
+              {done && <span className="done-check" aria-label="Completed">✓</span>}
+            </Html>
+          );
+        });
+      })()}
     </>
   );
 }

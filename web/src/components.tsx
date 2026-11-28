@@ -1,6 +1,7 @@
 // Accessible DOM controls for the Chaos & DLQ drawer, fallback approval cards, and bottom stats bar.
 import { useEffect, useState } from "react";
 import type { Api, ApiResult } from "./api";
+import { workerPersona } from "./agentPersonas";
 import type { DeadJob, PendingApproval, SceneSummary } from "./scene";
 
 type Notify = (r: ApiResult) => void;
@@ -40,7 +41,7 @@ export function ChaosPanel(props: {
             <option value="">random</option>
             {workerIds.map((id) => (
               <option key={id} value={id}>
-                {id}
+                {workerPersona(id)}
               </option>
             ))}
           </select>

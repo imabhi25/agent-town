@@ -90,8 +90,8 @@ export function homeOf(slot: number): [number, number] {
 
 export function placeOf(place: Place, slot: number): [number, number] {
   const b = BUILDINGS[place];
-  // Stand in front of the building, spread by slot so a crowd does not stack on one pixel.
-  return [b.x + ((slot % 5) - 2) * 18, b.y + b.h / 2 + 16 + (Math.floor(slot / 5) % 3) * 12];
+  // Stand in front of the building, spread cleanly across 4 columns so 6-8 concurrent workers never stack.
+  return [b.x + ((slot % 4) - 1.5) * 34, b.y + b.h / 2 + 24 + Math.floor(slot / 4) * 30];
 }
 
 export class Scene {

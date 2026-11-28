@@ -166,7 +166,7 @@ test.describe("backend wakes up", () => {
     await expect(pill(page)).toHaveText("Live");
     await page.waitForTimeout(500);
     await expect(page.getByRole("button", { name: "Happy path" })).toBeVisible();
-    await expect(page.getByLabel("Your own goal")).toHaveCount(0);
+    await expect(page.getByLabel("Custom goal")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Plan it" })).toHaveCount(0);
   });
 
@@ -200,5 +200,74 @@ test.describe("backend wakes up", () => {
     await expect(pill(page)).toHaveText("Live");
     await expect(page.getByTestId("mode")).toHaveText("Trace replay");
     await expect(page.getByRole("button", { name: "Live", exact: true })).toBeEnabled();
+  });
+
+  test("live mode shows prompt box + 3 example chips at top and renders 6+ workers / 8+ tasks without numbered labels", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const live = await wake(page);
+    await page.goto("/");
+    await live.connected;
+    await expect(page.getByTestId("mode")).toHaveText("Live stream");
+
+    // Prompt input + 3 example chips are right at the top of the left panel.
+    for (const ex of ["Launch a coffee brand", "Build a realtime chat app", "Plan a hackathon"]) {
+      await expect(page.getByRole("button", { name: ex })).toBeVisible();
+    }
+    await page.getByRole("button", { name: "Launch a coffee brand" }).click();
+    await expect.poll(() => live.posts.length).toBe(1);
+    expect(live.posts[0]).toBe('{"prompt":"Launch a coffee brand"}');
+
+    // Stream an 8-task, 6-worker Gemma 4 goal across thematic groups.
+    const ts = new Date().toISOString();
+    let seq = 9100;
+    const mk = (type: string, payload: Record<string, unknown>) => ({
+      id: ++seq,
+      stream_id: `${seq}-0`,
+      type,
+      payload,
+      ts,
+    });
+    live.send({
+      type: "events",
+      events: [
+        mk("goal.started", { goal_id: "g8" }),
+        mk("task.created", { goal_id: "g8", task_id: "t1", key: "t1", name: "Brand research", role: "Researcher", group: "Research", depends_on: [], needs_approval: false }),
+        mk("task.created", { goal_id: "g8", task_id: "t2", key: "t2", name: "Roast sourcing", role: "Scout", group: "Research", depends_on: [], needs_approval: false }),
+        mk("task.created", { goal_id: "g8", task_id: "t3", key: "t3", name: "Menu architecture", role: "Architect", group: "Brand", depends_on: ["t1"], needs_approval: false }),
+        mk("task.created", { goal_id: "g8", task_id: "t4", key: "t4", name: "Cup packaging", role: "Designer", group: "Brand", depends_on: ["t1", "t2"], needs_approval: false }),
+        mk("task.created", { goal_id: "g8", task_id: "t5", key: "t5", name: "Barista playbook", role: "Builder", group: "Operations", depends_on: ["t3"], needs_approval: false }),
+        mk("task.created", { goal_id: "g8", task_id: "t6", key: "t6", name: "Margin model", role: "Ops", group: "Operations", depends_on: ["t2"], needs_approval: false }),
+        mk("task.created", { goal_id: "g8", task_id: "t7", key: "t7", name: "Tasting QA", role: "Tester", group: "Launch", depends_on: ["t5", "t6"], needs_approval: false }),
+        mk("task.created", { goal_id: "g8", task_id: "t8", key: "t8", name: "Launch signage", role: "Reviewer", group: "Launch", depends_on: ["t7"], needs_approval: true }),
+        mk("task.queued", { goal_id: "g8", task_id: "t1", job_id: "j1" }),
+        mk("task.queued", { goal_id: "g8", task_id: "t2", job_id: "j2" }),
+        mk("task.queued", { goal_id: "g8", task_id: "t3", job_id: "j3" }),
+        mk("task.queued", { goal_id: "g8", task_id: "t4", job_id: "j4" }),
+        mk("task.queued", { goal_id: "g8", task_id: "t5", job_id: "j5" }),
+        mk("task.queued", { goal_id: "g8", task_id: "t6", job_id: "j6" }),
+        mk("job.started", { job_id: "j1", worker: "worker-1" }),
+        mk("job.started", { job_id: "j2", worker: "worker-2" }),
+        mk("job.started", { job_id: "j3", worker: "worker-3" }),
+        mk("job.started", { job_id: "j4", worker: "worker-4" }),
+        mk("job.started", { job_id: "j5", worker: "worker-5" }),
+        mk("job.started", { job_id: "j6", worker: "worker-6" }),
+        mk("job.progress", { job_id: "j1", worker: "worker-1", percent: 50 }),
+        mk("job.progress", { job_id: "j2", worker: "worker-2", percent: 50 }),
+        mk("job.progress", { job_id: "j4", worker: "worker-4", percent: 50 }),
+      ],
+    });
+
+    const pipe = page.getByTestId("pipeline");
+    await expect(pipe).toContainText("Brand research");
+    await expect(pipe).toContainText("Launch signage");
+    await expect(pipe).toContainText("Research");
+    await expect(pipe).toContainText("Brand");
+    await expect(pipe).toContainText("Operations");
+    await expect(pipe).toContainText("Launch");
+    await expect(pipe).not.toContainText("Worker 1");
+    await expect(pipe).not.toContainText("Stage 1");
+    await expect(summary(page)).toContainText("6 busy");
+    await page.waitForTimeout(1800);
+    await page.screenshot({ path: "test-results/lively-6workers-8tasks.png" });
   });
 });

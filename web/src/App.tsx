@@ -280,6 +280,8 @@ export function App() {
 
             {leftTab === "demo" ? (
               <div className="tab-body" role="tabpanel" aria-label="Demo">
+                {config?.planner === "gemini" && <PromptBox ui={ui} a={actions} />}
+
                 <div className="goal-card">
                   <span className="goal-kicker">
                     {ui.mode === "live" ? "Active Goal" : "Trace Scenario"}
@@ -287,13 +289,14 @@ export function App() {
                   <p className="goal-text">
                     {ui.mode === "live"
                       ? demo.step !== "idle"
-                        ? "Chaos recovery — kill mid-job, XAUTOCLAIM, approve"
-                        : "Ready for a live goal or 1-click Chaos Demo"
+                        ? "Chaos recovery — pause mid-job, XAUTOCLAIM, approve"
+                        : config?.planner === "gemini"
+                          ? "Type any goal above or try an example chip"
+                          : "Ready for a live preset or 1-click Chaos Demo"
                       : currentPreset?.name ?? "Chaos recovery"}
                   </p>
                 </div>
 
-                {config?.planner === "gemini" && <PromptBox ui={ui} a={actions} />}
                 <PresetPicker ui={ui} a={actions} />
 
                 <section className="event-stream-wrap" aria-labelledby="stream-h">
