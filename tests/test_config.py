@@ -5,8 +5,10 @@ from app.config import Settings
 
 
 def test_defaults_are_valid():
-    s = Settings()
+    s = Settings(_env_file=None)
     assert s.heartbeat_ttl < s.lease_seconds
+    assert s.gemini_model == "gemma-4-26b-a4b-it"
+    assert s.worker_count == 6
 
 
 def test_heartbeat_ttl_must_be_shorter_than_lease():

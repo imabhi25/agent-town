@@ -14,10 +14,10 @@ class Settings(BaseSettings):
     # retried once, fallback plan) when a key is set, else the mock planner.
     planner: Literal["fixed", "gemini"] = "fixed"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemma-4-26b-a4b-it"
     # Hard daily limit on real Gemini calls (counted in Redis). Over it, the mock planner is used.
     gemini_daily_cap: int = 50
-    worker_count: int = 4
+    worker_count: int = 6
     # Retry backoff in seconds: delay = uniform(0, min(cap, base * 2**(attempt-1))).
     # Crash recovery: heartbeat_ttl must be shorter than lease_seconds.
     heartbeat_interval: float = 2.0
@@ -81,15 +81,16 @@ class Settings(BaseSettings):
                 f"lease_seconds ({self.lease_seconds})"
             )
         if self.live_demo:
-            # "Live demo" profile: few, quiet workers so a free Redis (500K commands/month) and a
-            # free Postgres (compute hours) last. Overrides explicit values on purpose: one switch.
+            # "Live demo" profile: quiet polling, sleepy when idle, and a 6-worker crew tuned to
+            # stay inside a free Redis (500K commands/month) and free Postgres (compute hours).
+            # Overrides explicit values on purpose: one switch.
             self.embedded_workers = True
             self.flood_max = min(self.flood_max, 100)
             self.load_generator = False  # nobody is watching; it would keep the system awake
-            self.worker_count = 2
-            self.heartbeat_interval = 10.0
-            self.heartbeat_ttl = 30.0
-            self.lease_seconds = 45.0
+            self.worker_count = 6
+            self.heartbeat_interval = 12.0
+            self.heartbeat_ttl = 36.0
+            self.lease_seconds = 50.0
             self.recovery_interval = 30.0
             self.worker_block_ms = 5000
             if self.heartbeat_ttl >= self.lease_seconds:  # pragma: no cover (constants above)

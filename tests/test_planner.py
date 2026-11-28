@@ -66,11 +66,24 @@ def test_valid_plan_is_accepted():
     assert plan.tasks[2].needs_approval
 
 
-@pytest.mark.parametrize("count", [0, 2, 9])
-def test_task_count_must_be_3_to_8(count):
+@pytest.mark.parametrize("count", [0, 2, 13])
+def test_task_count_must_be_3_to_12(count):
     tasks = [task(f"t{i}") for i in range(count)]
     with pytest.raises(ValidationError):
         PlanModel.model_validate({"tasks": tasks})
+
+
+def test_role_defaults_and_sanitization():
+    plan = PlanModel.model_validate(
+        {
+            "tasks": [
+                task("a"),
+                {**task("b", ["a"]), "role": "   Architect   "},
+                {**task("c", ["a", "b"], approval=True), "role": "   "},
+            ]
+        }
+    )
+    assert [t.role for t in plan.tasks] == ["Builder", "Architect", "Builder"]
 
 
 def test_unknown_dependency_rejected():
@@ -101,8 +114,45 @@ def test_duplicate_ids_rejected():
 
 
 def test_fallback_and_mock_plans_are_valid():
-    PlanModel.model_validate(fallback_plan("x").model_dump())
-    assert len(fallback_plan("x").tasks) == 3
+    fb = fallback_plan("x")
+    PlanModel.model_validate(fb.model_dump())
+    assert len(fb.tasks) == 6
+    assert any(t.needs_approval for t in fb.tasks)
+    assert all(t.role and not any(ch.isdigit() for ch in t.role) for t in fb.tasks)
+
+
+class MemoryCap:
+    """In-memory DailyCap double for pure unit tests that don't require Redis."""
+
+    def __init__(self, allow: bool = True):
+        self.allow = allow
+        self.calls = 0
+
+    async def acquire(self) -> bool:
+        self.calls += 1
+        return self.allow
+
+
+async def test_gemini_pure_config_no_thinking_and_roles():
+    eight = plan_json(
+        {**task("t1"), "role": "Researcher"},
+        {**task("t2"), "role": "Scout"},
+        {**task("t3", ["t1"]), "role": "Architect"},
+        {**task("t4", ["t1", "t2"]), "role": "Designer"},
+        {**task("t5", ["t3"]), "role": "Builder"},
+        {**task("t6", ["t3", "t4"]), "role": "Ops"},
+        {**task("t7", ["t5", "t6"]), "role": "Tester"},
+        {**task("t8", ["t7"], approval=True), "role": "Reviewer"},
+    )
+    client = FakeClient(eight)
+    result = await GeminiPlanner(client, "gemma-4-26b-a4b-it", MemoryCap()).plan("launch app")
+    assert result.source == "gemini"
+    assert len(result.plan.tasks) == 8
+    (call,) = client.calls
+    assert call["model"] == "gemma-4-26b-a4b-it"
+    assert call["config"].response_mime_type == "application/json"
+    assert call["config"].response_schema is PlanModel
+    assert getattr(call["config"], "thinking_config", None) is None
 
 
 async def test_mock_planner_is_deterministic():
@@ -117,12 +167,40 @@ async def test_mock_planner_is_deterministic():
 
 async def test_gemini_valid_plan(cap):
     client = FakeClient(VALID)
-    result = await GeminiPlanner(client, "m", cap).plan("goal")
+    result = await GeminiPlanner(client, "gemma-4-26b-a4b-it", cap).plan("goal")
     assert result.source == "gemini" and len(result.plan.tasks) == 3
     (call,) = client.calls
-    # The request asks for JSON constrained by the Pydantic schema.
+    # The request asks for JSON constrained by the Pydantic schema, with no unsupported thinking_config.
+    assert call["model"] == "gemma-4-26b-a4b-it"
     assert call["config"].response_mime_type == "application/json"
     assert call["config"].response_schema is PlanModel
+    assert getattr(call["config"], "thinking_config", None) is None
+
+
+async def test_gemini_multi_agent_8_task_plan(cap):
+    eight = plan_json(
+        {**task("t1"), "role": "Researcher"},
+        {**task("t2"), "role": "Scout"},
+        {**task("t3", ["t1"]), "role": "Architect"},
+        {**task("t4", ["t1", "t2"]), "role": "Designer"},
+        {**task("t5", ["t3"]), "role": "Builder"},
+        {**task("t6", ["t3", "t4"]), "role": "Ops"},
+        {**task("t7", ["t5", "t6"]), "role": "Tester"},
+        {**task("t8", ["t7"], approval=True), "role": "Reviewer"},
+    )
+    result = await GeminiPlanner(FakeClient(eight), "gemma-4-26b-a4b-it", cap).plan("launch app")
+    assert result.source == "gemini"
+    assert len(result.plan.tasks) == 8
+    assert [t.role for t in result.plan.tasks] == [
+        "Researcher",
+        "Scout",
+        "Architect",
+        "Designer",
+        "Builder",
+        "Ops",
+        "Tester",
+        "Reviewer",
+    ]
 
 
 async def test_invalid_json_retries_once_then_succeeds(cap):
@@ -136,7 +214,7 @@ async def test_invalid_twice_falls_back_after_exactly_two_calls(cap):
     client = FakeClient("not json", plan_json(task("a"), task("b", ["a"]), task("c", ["c"])))
     result = await GeminiPlanner(client, "m", cap).plan("goal")
     assert result.source == "fallback"
-    assert len(result.plan.tasks) == 3
+    assert len(result.plan.tasks) == 6
     assert len(client.calls) == 2  # retry once, not forever
 
 

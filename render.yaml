@@ -16,7 +16,9 @@ services:
       - key: TRUST_FORWARDED_FOR
         value: "true"              # Render's proxy sets X-Forwarded-For: per-IP limits need it
       - key: PLANNER
-        value: "fixed"             # presets only: no Gemini, no key, no quota, same demo every time
+        value: "fixed"             # set to "gemini" + GEMINI_API_KEY for live Gemma 4 planning
+      - key: GEMINI_MODEL
+        value: "gemma-4-26b-a4b-it"
       - key: DATABASE_URL
         sync: false                # Neon direct connection string, with ?sslmode=require
       - key: REDIS_URL

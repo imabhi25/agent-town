@@ -11,7 +11,7 @@ import logging
 from dataclasses import dataclass
 from typing import Protocol
 
-from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.budget import DailyCap
 from app.providers.mock_llm import ProviderError
@@ -22,16 +22,26 @@ PLAN_ATTEMPTS = 2  # first try plus one retry
 
 
 class PlanTask(BaseModel):
-    # No defaults on purpose: the Gemini response_schema marks every field required.
+    # No defaults on required core fields so Gemini's response_schema constrains them;
+    # role defaults safely to "Builder" for legacy fixtures or blank model outputs.
     id: str
     name: str
     description: str
     depends_on: list[str]
     needs_approval: bool
+    role: str = "Builder"
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _clean_role(cls, value: object) -> str:
+        if not isinstance(value, str):
+            return "Builder"
+        cleaned = " ".join(value.strip().split())
+        return cleaned[:24] if cleaned else "Builder"
 
 
 class PlanModel(BaseModel):
-    tasks: list[PlanTask] = Field(min_length=3, max_length=8)  # also tells Gemini the bounds
+    tasks: list[PlanTask] = Field(min_length=3, max_length=12)  # also tells Gemini the bounds
 
     @model_validator(mode="after")
     def _valid_dag(self) -> "PlanModel":
@@ -85,29 +95,57 @@ class Planner(Protocol):
 
 
 def fallback_plan(prompt: str) -> PlanModel:
-    """Generic 3-step plan used when Gemini output stays invalid."""
+    """Rich 6-task parallel fallback plan used when LLM output stays invalid."""
+    topic = prompt[:160]
     return PlanModel(
         tasks=[
             PlanTask(
                 id="t1",
-                name="Research",
-                description=f"Gather the key facts needed for: {prompt[:200]}",
+                name="Research goals",
+                description=f"Gather key requirements and context for: {topic}",
                 depends_on=[],
                 needs_approval=False,
+                role="Researcher",
             ),
             PlanTask(
                 id="t2",
-                name="Draft",
-                description="Write a first version using the research.",
-                depends_on=["t1"],
+                name="Analyze constraints",
+                description=f"Identify risks, audiences, and constraints for: {topic}",
+                depends_on=[],
                 needs_approval=False,
+                role="Analyst",
             ),
             PlanTask(
                 id="t3",
-                name="Review",
-                description="Check the draft and produce the final result.",
-                depends_on=["t2"],
+                name="Design blueprint",
+                description="Outline the architecture and concrete deliverables.",
+                depends_on=["t1", "t2"],
                 needs_approval=False,
+                role="Architect",
+            ),
+            PlanTask(
+                id="t4",
+                name="Draft core work",
+                description="Build the primary deliverable from the blueprint.",
+                depends_on=["t3"],
+                needs_approval=False,
+                role="Builder",
+            ),
+            PlanTask(
+                id="t5",
+                name="Refine presentation",
+                description="Polish layout, visuals, and clarity alongside the build.",
+                depends_on=["t3"],
+                needs_approval=False,
+                role="Designer",
+            ),
+            PlanTask(
+                id="t6",
+                name="Review and launch",
+                description="Verify completeness and approve the final delivery.",
+                depends_on=["t4", "t5"],
+                needs_approval=True,
+                role="Reviewer",
             ),
         ]
     )
@@ -127,6 +165,7 @@ class MockPlanner:
                     description=f"Research: {topic}",
                     depends_on=[],
                     needs_approval=False,
+                    role="Researcher",
                 ),
                 PlanTask(
                     id="t2",
@@ -134,6 +173,7 @@ class MockPlanner:
                     description=f"Outline the approach for: {topic}",
                     depends_on=["t1"],
                     needs_approval=False,
+                    role="Architect",
                 ),
                 PlanTask(
                     id="t3",
@@ -141,6 +181,7 @@ class MockPlanner:
                     description=f"Write a draft for: {topic}",
                     depends_on=["t1"],
                     needs_approval=False,
+                    role="Builder",
                 ),
                 PlanTask(
                     id="t4",
@@ -148,6 +189,7 @@ class MockPlanner:
                     description="Combine outline and draft into the final result.",
                     depends_on=["t2", "t3"],
                     needs_approval=True,
+                    role="Reviewer",
                 ),
             ]
         )
@@ -155,11 +197,15 @@ class MockPlanner:
 
 
 SYSTEM_PROMPT = (
-    "You are a project planner. Break the user's goal into 3 to 8 tasks that form a dependency "
-    "graph. Give each task a short unique id (t1, t2, ...), a name, a one-sentence description, "
-    "the ids of tasks it depends on (it may only depend on other tasks in the plan; at least one "
-    "task must have no dependencies; no cycles) and needs_approval=true only for a step a human "
-    "should confirm before it runs, such as publishing or sending something."
+    "You are an expert project planner orchestrating a multi-agent crew. Break the user's goal "
+    "into 6 to 10 concrete, parallelizable tasks organized across 3 to 4 thematic stages "
+    "(e.g. discovery, architecture/design, parallel build, verification/launch). Give each task: "
+    "a short unique id (t1, t2, ...), a concise title in name, a one-sentence description, "
+    "a short human-readable role without any numbers (such as Researcher, Architect, Builder, "
+    "Designer, Tester, Reviewer, Ops, Analyst, or Scout), the ids of tasks it depends_on "
+    "(only valid ids in the plan; start with 2 or 3 independent root tasks where natural so "
+    "multiple agents work in parallel; never create cycles), and needs_approval=true ONLY on "
+    "the single final sign-off or launch step (false on every other task)."
 )
 
 
@@ -208,9 +254,21 @@ def build_gemini_planner(redis, api_key: str, model: str, daily_cap: int) -> Gem
 # and the plan does not depend on any free text, so the public demo is the same every time.
 
 
-def _t(id: str, name: str, description: str, deps: list[str], approval: bool = False) -> PlanTask:
+def _t(
+    id: str,
+    name: str,
+    description: str,
+    deps: list[str],
+    approval: bool = False,
+    role: str = "Builder",
+) -> PlanTask:
     return PlanTask(
-        id=id, name=name, description=description, depends_on=deps, needs_approval=approval
+        id=id,
+        name=name,
+        description=description,
+        depends_on=deps,
+        needs_approval=approval,
+        role=role,
     )
 
 
@@ -230,15 +288,16 @@ PRESETS: dict[str, Preset] = {
             "Happy path",
             "Plan a trip to Montreal",
             (
-                _t("t1", "Research", "Research: Plan a trip to Montreal", []),
-                _t("t2", "Outline", "Outline the approach for: Plan a trip to Montreal", ["t1"]),
-                _t("t3", "Draft", "Write a draft for: Plan a trip to Montreal", ["t1"]),
+                _t("t1", "Research", "Research: Plan a trip to Montreal", [], role="Researcher"),
+                _t("t2", "Outline", "Outline the approach for: Plan a trip to Montreal", ["t1"], role="Architect"),
+                _t("t3", "Draft", "Write a draft for: Plan a trip to Montreal", ["t1"], role="Builder"),
                 _t(
                     "t4",
                     "Review and publish",
                     "Combine outline and draft into the final result.",
                     ["t2", "t3"],
                     True,
+                    role="Reviewer",
                 ),
             ),
         ),
@@ -247,11 +306,11 @@ PRESETS: dict[str, Preset] = {
             "Retries with backoff",
             "Compare 3 laptops",
             (
-                _t("t1", "Gather options", "List the three laptops to compare.", []),
-                _t("t2", "Compare prices", "Collect current prices for each laptop.", ["t1"]),
-                _t("t3", "Compare features", "Collect specs and reviews for each laptop.", ["t1"]),
-                _t("t4", "Score", "Score each laptop on price and features.", ["t2", "t3"]),
-                _t("t5", "Recommend", "Write the recommendation.", ["t4"], True),
+                _t("t1", "Gather options", "List the three laptops to compare.", [], role="Scout"),
+                _t("t2", "Compare prices", "Collect current prices for each laptop.", ["t1"], role="Analyst"),
+                _t("t3", "Compare features", "Collect specs and reviews for each laptop.", ["t1"], role="Researcher"),
+                _t("t4", "Score", "Score each laptop on price and features.", ["t2", "t3"], role="Builder"),
+                _t("t5", "Recommend", "Write the recommendation.", ["t4"], True, role="Reviewer"),
             ),
         ),
         Preset(
@@ -259,11 +318,14 @@ PRESETS: dict[str, Preset] = {
             "Chaos recovery",
             "Write a launch checklist",
             (
-                _t("t1", "Collect requirements", "List what the launch needs.", []),
-                _t("t2", "Draft checklist", "Write the checklist items.", ["t1"]),
-                _t("t3", "Review risks", "List what could go wrong.", ["t1"]),
-                _t("t4", "Assign owners", "Give each item an owner.", ["t1"]),
-                _t("t5", "Publish", "Publish the final checklist.", ["t2", "t3", "t4"], True),
+                _t("t1", "Collect requirements", "List core launch deliverables.", [], role="Researcher"),
+                _t("t2", "Audit readiness", "Check operational readiness across services.", [], role="Scout"),
+                _t("t3", "Draft runbook", "Write the step-by-step rollout checklist.", ["t1"], role="Architect"),
+                _t("t4", "Review risks", "List failure modes and mitigations.", ["t1", "t2"], role="Analyst"),
+                _t("t5", "Verify backups", "Test failover and lease recovery paths.", ["t2"], role="Tester"),
+                _t("t6", "Prepare announce", "Draft release notes and status banner.", ["t3", "t4"], role="Designer"),
+                _t("t7", "Assign on-call", "Assign owners to every launch window.", ["t3", "t5"], role="Ops"),
+                _t("t8", "Publish", "Publish the final launch checklist.", ["t6", "t7"], True, role="Reviewer"),
             ),
         ),
         Preset(
@@ -271,10 +333,10 @@ PRESETS: dict[str, Preset] = {
             "DLQ, approval and replay",
             "Draft and publish a newsletter",
             (
-                _t("t1", "Collect news", "Gather this month's news items.", []),
-                _t("t2", "Write", "Write the newsletter text.", ["t1"]),
-                _t("t3", "Proofread", "Fix mistakes and tighten the text.", ["t2"]),
-                _t("t4", "Publish", "Send the newsletter.", ["t3"], True),
+                _t("t1", "Collect news", "Gather this month's news items.", [], role="Scout"),
+                _t("t2", "Write", "Write the newsletter text.", ["t1"], role="Builder"),
+                _t("t3", "Proofread", "Fix mistakes and tighten the text.", ["t2"], role="Designer"),
+                _t("t4", "Publish", "Send the newsletter.", ["t3"], True, role="Reviewer"),
             ),
         ),
     )

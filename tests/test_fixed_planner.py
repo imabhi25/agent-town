@@ -40,10 +40,17 @@ def test_there_is_one_template_per_recorded_preset():
 
 @pytest.mark.parametrize("preset", PRESET_IDS)
 def test_every_preset_is_a_valid_dag(preset):
-    plan = fixed_plan(preset)  # PlanModel validation: ids, unknown deps, cycles, 3..8 tasks
-    assert 3 <= len(plan.tasks) <= 8
+    plan = fixed_plan(preset)  # PlanModel validation: ids, unknown deps, cycles, 3..12 tasks
+    assert 3 <= len(plan.tasks) <= 12
     assert any(t.needs_approval for t in plan.tasks), "every demo shows the approval gate"
+    assert all(t.role and not any(ch.isdigit() for ch in t.role) for t in plan.tasks)
     assert PRESETS[preset].goal
+
+
+def test_chaos_recovery_preset_has_parallel_multi_agent_crew():
+    plan = fixed_plan("chaos-recovery")
+    assert len(plan.tasks) >= 6
+    assert sum(1 for t in plan.tasks if not t.depends_on) >= 2
 
 
 async def test_fixed_mode_never_calls_gemini():

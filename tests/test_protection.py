@@ -351,12 +351,13 @@ def test_live_demo_profile_values():
 
     s = Settings(live_demo=True)
     assert (s.worker_count, s.heartbeat_interval, s.heartbeat_ttl, s.lease_seconds) == (
-        2,
-        10,
-        30,
-        45,
+        6,
+        12,
+        36,
+        50,
     )
+    assert s.recovery_interval == 30.0
     assert s.worker_block_ms == 5000 and s.embedded_workers
     assert s.heartbeat_ttl < s.lease_seconds
-    normal = Settings()
-    assert not normal.live_demo and normal.worker_count == 4 and normal.worker_block_ms == 500
+    normal = Settings(_env_file=None)
+    assert not normal.live_demo and normal.worker_count == 6 and normal.worker_block_ms == 500

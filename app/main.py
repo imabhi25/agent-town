@@ -36,7 +36,7 @@ async def lifespan(app: FastAPI):
         problems = production_problems(settings)
         if problems:  # a bad deploy must fail loudly, not run half-open
             raise RuntimeError("Unsafe live-demo configuration:\n- " + "\n- ".join(problems))
-    app.state.pool = await create_pool(min_size=1, max_size=10)
+    app.state.pool = await create_pool(min_size=1, max_size=max(12, settings.worker_count + 6))
     if settings.auto_migrate:
         await migrate(app.state.pool)
     app.state.redis = CountingRedis.from_url(settings.redis_url, decode_responses=True)

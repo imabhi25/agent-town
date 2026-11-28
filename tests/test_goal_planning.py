@@ -67,7 +67,7 @@ async def test_invalid_gemini_output_stores_the_fallback_plan(client, pool, redi
     gemini = GeminiPlanner(client_double, "m", DailyCap(redis, 50, lambda: "2026-02-02"))
     goal_id = await _plan_goal(client, pool, redis, planner=gemini)
     goal = (await client.get(f"/goals/{goal_id}")).json()
-    assert goal["plan_source"] == "fallback" and len(goal["tasks"]) == 3
+    assert goal["plan_source"] == "fallback" and len(goal["tasks"]) == 6
     assert len(client_double.calls) == 2
     await redis.delete("gemini:calls:2026-02-02")
 
