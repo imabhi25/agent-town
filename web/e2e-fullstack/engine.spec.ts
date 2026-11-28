@@ -67,7 +67,7 @@ test("a worker killed mid-job: its job is reclaimed by another worker and the go
   await openLive(page);
   const id = await planGoal(page, "Plan a trip to Montreal");
 
-  // Find a worker that is really inside a task (a task runs 1.5-2 s; the planner job is quick), so
+  // Find a worker that is really inside a task (a task runs 2 s; the planner job is quick), so
   // require the same job on the same worker on two reads 300 ms apart.
   let victim = "";
   let jobId = "";

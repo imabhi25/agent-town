@@ -23,9 +23,11 @@ E2E_ENV = {
     "GEMINI_API_KEY": "",  # ... and with no key the mock planner plans them: offline, no quota
     "EMBEDDED_WORKERS": "true",  # the chaos panel kills and starts workers inside the API
     "WORKER_COUNT": "3",
-    "MOCK_MIN_LATENCY": "1.5",  # a task runs long enough for the test to kill its worker
-    "MOCK_MAX_LATENCY": "2.0",
-    "TASK_BUILD_SECONDS": "0",  # skip the cosmetic "building" delay where the backend has one
+    # A goal's task takes TASK_BUILD_SECONDS (the building rises in steps); long enough for the
+    # test to catch a worker inside one and kill it. Other mock jobs (the flood) take 0.5-1 s.
+    "TASK_BUILD_SECONDS": "2",
+    "MOCK_MIN_LATENCY": "0.5",
+    "MOCK_MAX_LATENCY": "1.0",
     "HEARTBEAT_INTERVAL": "0.5",
     "HEARTBEAT_TTL": "1.5",
     "LEASE_SECONDS": "2.5",

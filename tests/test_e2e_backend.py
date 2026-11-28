@@ -28,8 +28,8 @@ def test_local_urls_may_be_reset(url):
 @pytest.mark.parametrize(
     "url",
     [
-        "postgresql://u:p@ep-cool-1234-pooler.us-east-2.aws.neon.tech/neondb",
-        "rediss://default:p@fancy-cat-1234.upstash.io:6379",
+        "postgresql://owner@ep-cool-1234-pooler.us-east-2.aws.neon.tech/neondb",
+        "rediss://fancy-cat-1234.upstash.io:6379",
     ],
 )
 def test_refuses_to_wipe_a_hosted_database(url):
