@@ -386,3 +386,13 @@ against the real API, workers, Postgres and Redis, with nothing intercepted.
 
 **A wake-up the visitor can read.** The wake window is now 3 minutes instead of 1, so a slow cold start still ends in live mode on its own, and a note under the pill counts the seconds ("Waking the free server (42s). This usually takes under 2 minutes; the recorded trace plays meanwhile."). After 3 minutes the note says it is still trying every 15 seconds. The recorded trace plays the whole time, so the page is never empty. `HealthMonitor.start()` now always notifies listeners, because the note needs the new start time even when the state was already "waking".
 
+
+## Map-first public demo
+
+The first screen gives the town most of the width and features the worker-recovery recording as a
+single action. On narrow screens the action appears above the map and the playback details appear
+below it. The timeline follows the job that was running on the stopped worker. It advances only
+after the recorded events show a reclaim and a saved result for that job, and it resets with the
+event store when playback restarts. Secondary scenarios and the architecture explanation are
+disclosures. Live controls appear in Live mode, while recorded approvals and dead letters remain
+visible when their events appear.

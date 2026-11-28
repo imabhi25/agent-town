@@ -33,7 +33,9 @@ interface Props {
   floodMax?: number;
   off?: string; // why the live controls are disabled ("" = enabled)
   notify?: (r: ApiResult) => void; // lets the page show 429s; default: a local notice line
-  sidebar?: ReactNode; // shown above the pipeline in the right-hand column (presets, playback, prompt)
+  scenario?: ReactNode;
+  mapToolbar?: ReactNode;
+  sidebar?: ReactNode;
 }
 
 interface Overlay {
@@ -58,7 +60,9 @@ declare global {
   }
 }
 
-export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, off = "", notify: report, sidebar }: Props) {
+export function CityMap({
+  state, api, view = "2d", onViewFail, floodMax = 100, off = "", notify: report, scenario, mapToolbar, sidebar,
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
   const stateRef = useRef(state);
   stateRef.current = state; // the renderer reads the latest store state each frame
@@ -128,7 +132,9 @@ export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, o
 
   return (
     <div className="town">
+      {scenario}
       <div className="stage">
+        {mapToolbar && <div className="map-toolbar">{mapToolbar}</div>}
         <div className="map-wrap">
           {view === "2d" ? (
             <div className="map" ref={host} data-testid="map" />
@@ -149,15 +155,17 @@ export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, o
             {notice}
           </p>
         )}
+      </div>
+      <aside className="side">
+        {sidebar}
+        {view === "3d" && model.tasks.length > 0 && <PipelinePanel model={model} />}
+        {off && overlay.deadJobs.length > 0 && (
+          <DeadLetters jobs={overlay.deadJobs} api={api} notify={notify} off={off} />
+        )}
+      </aside>
+      {!off && (
         <section className="live-controls" aria-labelledby="live-h">
-          <div className="section-head">
-            <h2 id="live-h">Live controls</h2>
-            {off && <span className="tag">needs the live backend</span>}
-          </div>
-          <p className="muted">
-            Break things on purpose: kill a worker, raise the failure rate or flood the queue, then replay
-            what lands in the dead-letter queue.
-          </p>
+          <h2 id="live-h">Live controls</h2>
           <div className="panels">
             <ChaosPanel
               api={api}
@@ -170,11 +178,7 @@ export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, o
             <DeadLetters jobs={overlay.deadJobs} api={api} notify={notify} off={off} />
           </div>
         </section>
-      </div>
-      <aside className="side">
-        {sidebar}
-        {view === "3d" && <PipelinePanel model={model} />}
-      </aside>
+      )}
     </div>
   );
 }

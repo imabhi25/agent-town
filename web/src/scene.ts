@@ -15,7 +15,7 @@ export const MAX_WORKERS = 32;
 export const CAPTIONS: Record<string, string> = {
   planner: "goal -> tasks",
   queue: "jobs wait here",
-  yard: "click a worker to kill it",
+  yard: "jobs run here",
   downstream: "LLM calls",
   done: "finished jobs",
   dlq: "gave up, needs a human",
