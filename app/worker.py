@@ -7,6 +7,11 @@ outcome is committed. See DECISIONS.md #1 and #5.
 Cancellation rule: nothing here catches CancelledError and no XACK sits in a `finally`. A killed
 worker therefore leaves its message unacknowledged (pending); another worker reclaims it with
 XAUTOCLAIM once the lease has expired and the dead worker's heartbeat is gone. See DECISIONS.md #7.
+
+Fencing rule: a claim returns a fencing token (jobs.fence, +1 on every claim) and every later
+write of that attempt is conditional on the token still being current. A worker that stalled,
+lost the job to another worker and woke up again writes nothing and does not XACK. See
+app/fencing.py.
 """
 
 import asyncio
@@ -26,6 +31,7 @@ from redis.exceptions import ResponseError
 from app.config import settings
 from app.dispatcher import STREAM
 from app.events import add_event
+from app.fencing import Fence
 from app.goals import complete_task, job_died, store_plan
 from app.jobs import clamp_latency
 from app.planner import Planner, build_gemini_planner, make_plan
@@ -109,7 +115,8 @@ async def _claim(
     - "finished": job is gone, succeeded or dead. Caller XACKs.
     - "busy": job is running under ANOTHER live worker incarnation. Caller leaves the message
       pending (no XACK) and does not run the provider.
-    - "claimed": this worker now owns the job; row has (attempts, max_attempts).
+    - "claimed": this worker now owns the job; row has (attempts, max_attempts, fence). `fence`
+      is this attempt's fencing token: every later write of the attempt must carry it.
 
     FOR UPDATE makes two workers claiming the same job take turns: the second sees the first's
     lock and finds its owner alive. If the previous owner is dead (no heartbeat), restarted (its
@@ -134,9 +141,9 @@ async def _claim(
             """
             UPDATE jobs
             SET status = 'running', locked_by = $2, lock_token = $3, started_at = now(),
-                updated_at = now(), attempts = attempts + 1
+                updated_at = now(), attempts = attempts + 1, fence = fence + 1
             WHERE id = $1 AND status NOT IN ('succeeded', 'dead')
-            RETURNING attempts, max_attempts
+            RETURNING attempts, max_attempts, fence
             """,
             job_id,
             worker_id,
@@ -153,14 +160,15 @@ async def _claim(
 
 
 def _progress_reporter(
-    pool: asyncpg.Pool, job_id: UUID, worker_id: str
+    pool: asyncpg.Pool, job_id: UUID, worker_id: str, fence: int
 ) -> Callable[[int], Awaitable[None]]:
     """A callback that records `job.progress {job_id, worker, percent}` for a running task job.
 
     Progress is cosmetic (the town draws how far up a building is), so it is NOT part of the
     completion transaction and it guards nothing. One rule keeps it honest: the event is written
-    only while this worker still owns the running job, so a worker that lost the job (killed and
-    recovered elsewhere, or already finished by another delivery) cannot report on it. A late or
+    only while this attempt still owns the running job (same fencing token), so a worker that lost
+    the job (stalled or killed and recovered elsewhere, or already finished by another delivery)
+    cannot report on it. A late or
     duplicate progress event is harmless: the UI only ever raises a building, and the next
     job.succeeded / job.retry_scheduled / job.dead overrides it.
     """
@@ -171,12 +179,14 @@ def _progress_reporter(
             INSERT INTO events (type, payload)
             SELECT 'job.progress', $2::jsonb
             WHERE EXISTS (
-                SELECT 1 FROM jobs WHERE id = $1 AND status = 'running' AND locked_by = $3
+                SELECT 1 FROM jobs
+                WHERE id = $1 AND status = 'running' AND locked_by = $3 AND fence = $4
             )
             """,
             job_id,
             json.dumps({"job_id": str(job_id), "worker": worker_id, "percent": percent}),
             worker_id,
+            fence,
         )
 
     return report
@@ -187,9 +197,11 @@ async def _complete(
     job_id: UUID,
     worker_id: str,
     output: dict,
+    fence: int,
     on_success: Callable[[asyncpg.Connection], Awaitable[None]] | None = None,
-) -> None:
-    """Record success in ONE transaction. If another delivery already won, write nothing.
+) -> bool:
+    """Record success in ONE transaction. Returns False (and writes nothing) if another delivery
+    already finished the job, or if this attempt has been fenced out by a newer claim.
 
     `on_success` runs inside the same transaction, and only for the delivery that wins the guarded
     UPDATE, so side effects of completion (such as storing a plan) happen exactly once in effect.
@@ -198,13 +210,14 @@ async def _complete(
         updated = await conn.fetchval(
             """
             UPDATE jobs SET status = 'succeeded', completed_at = now(), updated_at = now()
-            WHERE id = $1 AND status NOT IN ('succeeded', 'dead')
+            WHERE id = $1 AND status NOT IN ('succeeded', 'dead') AND fence = $2
             RETURNING id
             """,
             job_id,
+            fence,
         )
         if updated is None:
-            return
+            return False
         await conn.execute(
             "INSERT INTO job_outputs (job_id, output) VALUES ($1, $2::jsonb)",
             job_id,
@@ -213,19 +226,27 @@ async def _complete(
         await add_event(conn, "job.succeeded", {"job_id": str(job_id), "worker": worker_id})
         if on_success is not None:
             await on_success(conn)
+        return True
 
 
 async def _schedule_retry(
-    pool: asyncpg.Pool, job_id: UUID, worker_id: str, attempt: int, delay: float, error: str
+    pool: asyncpg.Pool,
+    job_id: UUID,
+    worker_id: str,
+    attempt: int,
+    fence: int,
+    delay: float,
+    error: str,
 ) -> bool:
     async with pool.acquire() as conn, conn.transaction():
         updated = await conn.fetchval(
             """
             UPDATE jobs SET status = 'retrying', updated_at = now()
-            WHERE id = $1 AND status NOT IN ('succeeded', 'dead')
+            WHERE id = $1 AND status NOT IN ('succeeded', 'dead') AND fence = $2
             RETURNING id
             """,
             job_id,
+            fence,
         )
         if updated is None:
             return False
@@ -249,10 +270,12 @@ async def _bury(
     job_id: UUID,
     worker_id: str,
     attempts: int,
+    fence: int,
     error: str,
     reason: str,
-) -> None:
-    """Mark the job dead and add it to the DLQ stream.
+) -> bool:
+    """Mark the job dead and add it to the DLQ stream. Returns False (and writes nothing) if
+    the job already finished or this attempt has been fenced out.
 
     The XADD sits inside the transaction, before COMMIT. If it fails, the transaction rolls back
     and the message stays pending (nothing is lost). If COMMIT fails after the XADD, the message
@@ -263,13 +286,14 @@ async def _bury(
         row = await conn.fetchrow(
             """
             UPDATE jobs SET status = 'dead', completed_at = now(), updated_at = now()
-            WHERE id = $1 AND status NOT IN ('succeeded', 'dead')
+            WHERE id = $1 AND status NOT IN ('succeeded', 'dead') AND fence = $2
             RETURNING type, payload, task_id
             """,
             job_id,
+            fence,
         )
         if row is None:
-            return
+            return False
         await add_event(
             conn,
             "job.dead",
@@ -294,6 +318,40 @@ async def _bury(
                 "reason": reason,
             },
         )
+        return True
+
+
+async def _fenced_out(pool: asyncpg.Pool, job_id: UUID, worker_id: str, fence: int) -> bool:
+    """Called when one of this attempt's writes matched nothing. Was that because a newer claim
+    fenced us out while the job is still in flight (True: do NOT XACK, the message belongs to the
+    attempt that holds the job now), or because the job simply finished (False: XACK)?
+
+    Acking in the first case would be a bug: the newer holder may be working from this very
+    message (XAUTOCLAIM moves it, the id stays the same), and if it then crashed nothing would be
+    left to run the job. A job.fenced event records the refused write.
+    """
+    async with pool.acquire() as conn, conn.transaction():
+        row = await conn.fetchrow("SELECT status, fence FROM jobs WHERE id = $1", job_id)
+        if row is None or row["status"] in ("succeeded", "dead"):
+            return False
+        await add_event(
+            conn,
+            "job.fenced",
+            {
+                "job_id": str(job_id),
+                "worker": worker_id,
+                "fence": fence,
+                "current_fence": row["fence"],
+            },
+        )
+        log.warning(
+            "%s: fenced out of job %s (token %d, current %d); writing nothing",
+            worker_id,
+            job_id,
+            fence,
+            row["fence"],
+        )
+        return True
 
 
 async def _handle_error(
@@ -305,18 +363,21 @@ async def _handle_error(
     claim: asyncpg.Record,
     error: Exception,
     gate: SleepGate | None = None,
-) -> None:
-    attempts = claim["attempts"]
+) -> bool:
+    """Schedule a retry or bury the job. Returns whether the outcome was written (False: the
+    job had already finished, or this attempt was fenced out)."""
+    attempts, fence = claim["attempts"], claim["fence"]
     if is_retryable(error) and attempts < claim["max_attempts"]:
         delay = policy.delay(attempts)
-        if await _schedule_retry(pool, job_id, worker_id, attempts, delay, str(error)):
-            # The delay lives in Redis, not in this worker: the worker is free right away.
-            await redis.zadd(DELAYED_KEY, {str(job_id): time.time() + delay})
-            if gate is not None:
-                gate.delayed.set()  # wake the retry mover if it is idling
-    else:
-        reason = "max_attempts" if is_retryable(error) else "non_retryable"
-        await _bury(pool, redis, job_id, worker_id, attempts, str(error), reason)
+        if not await _schedule_retry(pool, job_id, worker_id, attempts, fence, delay, str(error)):
+            return False
+        # The delay lives in Redis, not in this worker: the worker is free right away.
+        await redis.zadd(DELAYED_KEY, {str(job_id): time.time() + delay})
+        if gate is not None:
+            gate.delayed.set()  # wake the retry mover if it is idling
+        return True
+    reason = "max_attempts" if is_retryable(error) else "non_retryable"
+    return await _bury(pool, redis, job_id, worker_id, attempts, fence, str(error), reason)
 
 
 async def handle_message(
@@ -368,6 +429,7 @@ async def handle_message(
         await redis.xack(STREAM, GROUP, msg_id)  # the bug under test; see WorkerExtras
 
     payload = json.loads(fields.get("payload") or "{}")
+    fence = claim["fence"]
     on_success = None
     try:
         # wait_for cancels a hung call and raises TimeoutError, which is retryable (retry.py).
@@ -394,7 +456,7 @@ async def handle_message(
             extra: dict = {}
             if fields.get("type") == "task":
                 # A goal's task is a building in the town: report how far along it is.
-                extra["on_progress"] = _progress_reporter(pool, job_id, worker_id)
+                extra["on_progress"] = _progress_reporter(pool, job_id, worker_id, fence)
                 if getattr(provider, "routes_real", False):
                     extra["real"] = True
             output = await asyncio.wait_for(
@@ -403,6 +465,7 @@ async def handle_message(
                     mode=payload.get("mock_mode"),
                     # Defence in depth: whatever got into the payload, never sleep past 10s.
                     latency=None if latency is None else clamp_latency(latency),
+                    fence=Fence(job_id, fence),  # for a tool with side effects (app/fencing.py)
                     **extra,
                 ),
                 timeout=provider_timeout,
@@ -421,14 +484,18 @@ async def handle_message(
             # A retryable error means the provider is unhealthy; a non-retryable one (400) means
             # it answered fine and the request was bad, which counts as healthy.
             await protection.record(provider_name, success=not is_retryable(e))
-        await _handle_error(pool, redis, policy, job_id, worker_id, claim, e, gate)
+        written = await _handle_error(pool, redis, policy, job_id, worker_id, claim, e, gate)
+        if not written and await _fenced_out(pool, job_id, worker_id, fence):
+            return  # a newer attempt holds the job: leave its message alone
         # The outcome (retry scheduled in Redis, or dead + DLQ) is durable; now acknowledge.
         await redis.xack(STREAM, GROUP, msg_id)
         return
 
     if protection is not None:
         await protection.record(provider_name, success=True)
-    await _complete(pool, job_id, worker_id, output, on_success)
+    written = await _complete(pool, job_id, worker_id, output, fence, on_success)
+    if not written and await _fenced_out(pool, job_id, worker_id, fence):
+        return  # a newer attempt holds the job: its result is the one that counts
     if after_complete is not None:
         await after_complete(job_id)
     # Commit happened above; only now acknowledge. A crash right here means redelivery, which
