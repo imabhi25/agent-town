@@ -151,6 +151,7 @@ button:disabled:hover { background: #fff; }
 .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); }
 .pill.connected::before { background: var(--green); }
 .pill.offline::before { background: var(--red); }
+.wake-note { margin: 6px 0 0; font-size: 0.85rem; color: var(--muted); }
 
 /* Map on the left, presets/playback/pipeline on the right */
 .town { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; margin-top: 14px; }

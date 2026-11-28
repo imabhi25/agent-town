@@ -1,6 +1,6 @@
 // The bar above the map: status pill, preset buttons, playback controls and the prompt box.
-import { useState } from "react";
-import { PILL } from "./health";
+import { useEffect, useState } from "react";
+import { PILL, wakeHint } from "./health";
 import { SPEEDS } from "./replay";
 import type { UiState } from "./controller";
 
@@ -20,6 +20,23 @@ export function StatusPill({ ui }: { ui: UiState }) {
     <span className={`pill ${ui.health}`} role="status" data-testid="pill">
       {PILL[ui.health]}
     </span>
+  );
+}
+
+/** Under the pill while the backend is not connected: why, and for how long (ticks every second). */
+export function WakeNote({ ui, now = Date.now }: { ui: UiState; now?: () => number }) {
+  const [t, setT] = useState(now);
+  useEffect(() => {
+    if (ui.health !== "waking") return;
+    const id = setInterval(() => setT(now()), 1000);
+    return () => clearInterval(id);
+  }, [ui.health, now]);
+  const text = wakeHint(ui.health, t - ui.wakeStartedAt, ui.healthReason);
+  if (!text) return null;
+  return (
+    <p className={`wake-note ${ui.health}`} data-testid="wake-note" aria-live="polite">
+      {text}
+    </p>
   );
 }
 

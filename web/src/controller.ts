@@ -38,6 +38,7 @@ export interface UiState {
   total: number;
   health: HealthState;
   healthReason: string;
+  wakeStartedAt: number; // health.startedAt, for the "waking (12s)" hint
   /** Empty when live controls work; otherwise the reason they are off (shown as a tooltip). */
   liveOffReason: string;
 }
@@ -219,6 +220,7 @@ export class Controller {
       total: r?.events.length ?? 0,
       health: this.deps.health.state,
       healthReason: this.deps.health.reason,
+      wakeStartedAt: this.deps.health.startedAt,
       liveOffReason: this.liveOffReason(),
     };
   }

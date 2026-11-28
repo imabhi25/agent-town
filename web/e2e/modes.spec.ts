@@ -78,21 +78,23 @@ test.describe("backend unreachable", () => {
     await expect(progress).toHaveText(/^\d+\/40 events/);
   });
 
-  test("goes to 'Live Backend Offline' after 60 seconds without an answer", async ({ page }) => {
+  test("goes to 'Live Backend Offline' after 3 minutes without an answer", async ({ page }) => {
     await page.clock.install();
     await page.goto("/");
     await expect(pill(page)).toHaveText("Recorded Trace (Waking Live Backend...)");
+    await expect(page.getByTestId("wake-note")).toContainText("Waking the free server (");
     // Each ping is a real (failed) request, so advance the page clock 5s at a time until the
-    // 60s wake window has passed.
+    // 3 minute wake window has passed.
     await expect
       .poll(
         async () => {
           await page.clock.fastForward(5_000);
           return pill(page).textContent();
         },
-        { intervals: [100], timeout: 20_000 },
+        { intervals: [100], timeout: 25_000 },
       )
       .toBe("Recorded Trace (Live Backend Offline)");
+    await expect(page.getByTestId("wake-note")).toContainText("Still trying every 15 seconds");
     await expect(summary(page)).toContainText("workers"); // the recording is still there
   });
 

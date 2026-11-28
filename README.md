@@ -151,8 +151,9 @@ Each step's reasoning is in [DECISIONS.md](DECISIONS.md). The ones worth discuss
 
 ## Free-tier limits
 The hosted demo (Vercel, Render free, Neon free, Upstash free) is built to stay free and is
-therefore limited: the backend sleeps after idle time and takes up to a minute to wake (the site
-shows recorded traces meanwhile), live goals and Gemini calls have daily caps, the flood button is
+therefore limited: the backend sleeps after idle time (a GitHub Actions cron pings it every 10
+minutes to keep it up; if it is asleep anyway, the site shows recorded traces and a wake-up timer
+while it boots), live goals and Gemini calls have daily caps, the flood button is
 limited to 100 mock jobs, and live mode switches itself off when the Redis command budget is nearly
 used. Check each provider's current limits. See [docs/DEPLOY.md](docs/DEPLOY.md).
 
