@@ -112,12 +112,23 @@ export const PILL: Record<HealthState, string> = {
   offline: "Recorded Trace (Live Backend Offline)",
 };
 
-/** The line under the pill: what is going on, in words a first-time visitor understands. */
+/** Compact label for the top floating status dot (avoids duplicate "Recorded" labels). */
+export function compactStatus(state: HealthState, elapsedMs: number): string {
+  if (state === "connected") return "Live";
+  if (state === "offline") return "Offline";
+  const s = Math.max(0, Math.floor(elapsedMs / 1000));
+  return `Waking (${s}s)`;
+}
+
+/** The tooltip/status copy: what is going on, in calm words a first-time visitor understands. */
 export function wakeHint(state: HealthState, elapsedMs: number, reason = ""): string {
-  if (state === "connected") return "";
+  if (state === "connected") return "Live backend connected";
   if (state === "offline") {
     return reason || "The free server has not answered yet. Still trying every 15 seconds; Live turns on by itself.";
   }
   const s = Math.max(0, Math.floor(elapsedMs / 1000));
+  if (s > 120) {
+    return `Still waking the free server (${s}s). Cold starts occasionally take a bit longer — the recorded trace plays meanwhile.`;
+  }
   return `Waking the free server (${s}s). This usually takes under 2 minutes; the recorded trace plays meanwhile.`;
 }

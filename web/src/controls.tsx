@@ -1,6 +1,6 @@
-// The bar above the map: status pill, preset buttons, playback controls and the prompt box.
+// Top bar pills, compact preset/playback controls, and prompt box.
 import { useEffect, useState } from "react";
-import { PILL, wakeHint } from "./health";
+import { compactStatus, wakeHint } from "./health";
 import { SPEEDS } from "./replay";
 import type { UiState } from "./controller";
 
@@ -15,15 +15,25 @@ interface Actions {
   submitPrompt: (text: string) => Promise<unknown>;
 }
 
-export function StatusPill({ ui }: { ui: UiState }) {
+/** Subtle status dot + compact label in the top floating pill bar. */
+export function StatusPill({ ui, now = Date.now }: { ui: UiState; now?: () => number }) {
+  const [t, setT] = useState(now);
+  useEffect(() => {
+    if (ui.health !== "waking") return;
+    const id = setInterval(() => setT(now()), 1000);
+    return () => clearInterval(id);
+  }, [ui.health, now]);
+  const elapsed = t - ui.wakeStartedAt;
+  const label = compactStatus(ui.health, elapsed);
+  const title = wakeHint(ui.health, elapsed, ui.healthReason);
   return (
-    <span className={`pill ${ui.health}`} role="status" data-testid="pill">
-      {PILL[ui.health]}
+    <span className={`pill ${ui.health}`} role="status" data-testid="pill" title={title}>
+      {label}
     </span>
   );
 }
 
-/** Under the pill while the backend is not connected: why, and for how long (ticks every second). */
+/** Optional calm wake hint shown cleanly when the backend is waking or offline. */
 export function WakeNote({ ui, now = Date.now }: { ui: UiState; now?: () => number }) {
   const [t, setT] = useState(now);
   useEffect(() => {
@@ -31,7 +41,7 @@ export function WakeNote({ ui, now = Date.now }: { ui: UiState; now?: () => numb
     const id = setInterval(() => setT(now()), 1000);
     return () => clearInterval(id);
   }, [ui.health, now]);
-  const text = wakeHint(ui.health, t - ui.wakeStartedAt, ui.healthReason);
+  const text = ui.health === "connected" ? "" : wakeHint(ui.health, t - ui.wakeStartedAt, ui.healthReason);
   if (!text) return null;
   return (
     <p className={`wake-note ${ui.health}`} data-testid="wake-note" aria-live="polite">
@@ -44,10 +54,11 @@ export function ModeBar({ ui, a }: { ui: UiState; a: Actions }) {
   const live = ui.mode === "live";
   return (
     <div className="modebar" role="group" aria-label="What the map shows">
-      <button aria-pressed={!live} onClick={a.goRecorded}>
+      <button type="button" aria-pressed={!live} onClick={a.goRecorded}>
         Recorded
       </button>
       <button
+        type="button"
         aria-pressed={live}
         disabled={ui.health !== "connected"}
         title={ui.health === "connected" ? undefined : "The live backend is not connected yet."}
@@ -62,13 +73,17 @@ export function ModeBar({ ui, a }: { ui: UiState; a: Actions }) {
 export function PresetPicker({ ui, a }: { ui: UiState; a: Actions }) {
   const current = ui.presets.find((p) => p.preset === ui.preset);
   return (
-    <section className="panel presets" aria-labelledby="presets-h">
-      <h2 id="presets-h">Recorded presets</h2>
+    <section className="presets" aria-labelledby="presets-h">
+      <div className="subhead">
+        <h3 id="presets-h">Recorded presets</h3>
+      </div>
       {ui.presets.length === 0 && !ui.error && <p className="muted">No recorded presets found.</p>}
-      <div className="row" role="group" aria-label="Preset traces">
+      <div className="chip-row" role="group" aria-label="Preset traces">
         {ui.presets.map((p) => (
           <button
+            type="button"
             key={p.preset}
+            className={p.preset === "chaos-recovery" ? "chip featured" : "chip"}
             aria-pressed={ui.mode === "recorded" && ui.preset === p.preset}
             onClick={() => a.selectPreset(p.preset)}
           >
@@ -76,7 +91,7 @@ export function PresetPicker({ ui, a }: { ui: UiState; a: Actions }) {
           </button>
         ))}
       </div>
-      {ui.mode === "recorded" && current && <p className="muted">{current.description}</p>}
+      {ui.mode === "recorded" && current && <p className="muted preset-desc">{current.description}</p>}
       {ui.mode === "recorded" && <Playback ui={ui} a={a} />}
       {ui.loading && <p className="muted" role="status">Loading the trace…</p>}
       {ui.error && <p className="notice" role="alert">{ui.error}</p>}
@@ -87,24 +102,28 @@ export function PresetPicker({ ui, a }: { ui: UiState; a: Actions }) {
 function Playback({ ui, a }: { ui: UiState; a: Actions }) {
   const playing = ui.play === "playing";
   return (
-    <div className="row playback" role="group" aria-label="Playback">
-      <button onClick={playing ? a.pause : a.play} disabled={ui.loading || ui.total === 0}>
-        {playing ? "Pause" : ui.play === "ended" ? "Replay" : "Play"}
-      </button>
-      <button onClick={a.restart} disabled={ui.loading || ui.total === 0}>
-        Restart
-      </button>
-      <div role="group" aria-label="Speed" className="speeds">
-        {SPEEDS.map((s) => (
-          <button key={s} aria-pressed={ui.speed === s} onClick={() => a.setSpeed(s)}>
-            {s}x
-          </button>
-        ))}
+    <div className="playback" role="group" aria-label="Playback">
+      <div className="playback-row">
+        <button type="button" onClick={playing ? a.pause : a.play} disabled={ui.loading || ui.total === 0}>
+          {playing ? "Pause" : ui.play === "ended" ? "Replay" : "Play"}
+        </button>
+        <button type="button" onClick={a.restart} disabled={ui.loading || ui.total === 0}>
+          Restart
+        </button>
+        <div role="group" aria-label="Speed" className="speeds">
+          {SPEEDS.map((s) => (
+            <button type="button" key={s} aria-pressed={ui.speed === s} onClick={() => a.setSpeed(s)}>
+              {s}x
+            </button>
+          ))}
+        </div>
       </div>
-      <progress max={ui.total || 1} value={ui.delivered} aria-label="Trace progress" />
-      <span className="muted">
-        {ui.delivered}/{ui.total} events
-      </span>
+      <div className="playback-meta">
+        <progress max={ui.total || 1} value={ui.delivered} aria-label="Trace progress" />
+        <span className="muted mono">
+          {ui.delivered}/{ui.total}
+        </span>
+      </div>
     </div>
   );
 }
@@ -114,7 +133,7 @@ export function PromptBox({ ui, a }: { ui: UiState; a: Actions }) {
   const off = ui.liveOffReason;
   return (
     <form
-      className="panel prompt"
+      className="prompt"
       aria-label="Send a goal"
       title={off || undefined}
       onSubmit={(e) => {
@@ -123,18 +142,20 @@ export function PromptBox({ ui, a }: { ui: UiState; a: Actions }) {
       }}
     >
       <label>
-        Your own goal
-        <input
-          value={text}
-          maxLength={500}
-          disabled={!!off}
-          placeholder="e.g. Plan a weekend in Lisbon"
-          onChange={(e) => setText(e.target.value)}
-        />
+        <span>Your own goal</span>
+        <div className="prompt-row">
+          <input
+            value={text}
+            maxLength={500}
+            disabled={!!off}
+            placeholder="e.g. Plan a weekend in Lisbon"
+            onChange={(e) => setText(e.target.value)}
+          />
+          <button className="primary" type="submit" disabled={!!off || !text.trim()}>
+            Plan it
+          </button>
+        </div>
       </label>
-      <button className="primary" type="submit" disabled={!!off || !text.trim()}>
-        Plan it
-      </button>
       {off && <p className="muted off">{off}</p>}
     </form>
   );

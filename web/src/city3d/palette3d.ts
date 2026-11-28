@@ -1,30 +1,37 @@
-// Colours of the 3D town, taken from the owner's mockup: a night scene on a dark mauve board,
-// lavender-grey cobblestones, dark lawns and pines, cream cottages with dark red-brown roofs, and
-// warm light from lamps and windows. Zone pastels stay for the step badges and lot edges.
-export const ZONE_COLORS = ["#cdb4f6", "#a9d6f5", "#b8e6c1", "#f9d9a8", "#f5b5b5", "#cfe8d5"];
+// Bright daylight architectural palette (matching the Groundwork 3D & Stitch light-mode style).
+export const ZONE_COLORS = ["#5BC797", "#EAB949", "#9B82F3", "#F0946D", "#60B2F5", "#EC87A3"];
+export const ZONE_PADS = ["#E6F7EE", "#FDF5DC", "#F0EBFE", "#FDEEE6", "#E7F4FE", "#FCEAF0"];
+export const WORKER_TAG_COLORS = ["#2563EB", "#16A34A", "#7C3AED", "#EA580C", "#0891B2", "#DB2777"];
+export const FOREMAN_TAG_COLOR = "#6D28D9";
+
 export const C = {
-  bg: "#120f19",
-  ground: "#443b55", // the board
-  lawn: "#43594a", // the blocks
-  cobble: "#8e86a6", // streets and the square
-  mortar: "#4a4358",
-  curb: "#5b536c",
-  stone: "#857c94", // fountain, foundations, town hall base
-  water: "#7fb1ff",
-  ghost: "#5d5669",
-  ghostEdge: "#a49ab8",
-  wall: "#e8d9bf", // cottage plaster
-  timberFrame: "#6b4a36", // the dark beams on a cottage
-  roof: "#8a3a2c", // dark red-brown roof
-  roofDark: "#682e26",
-  door: "#4a3128",
-  timber: "#9a7350", // scaffold posts and boards
-  window: "#ffc873", // warm lit windows
-  windowOff: "#3b3446",
-  lamp: "#ffd98f",
-  iron: "#2f2b36",
-  ink: "#4a4458",
-  gold: "#f2c14e",
+  bg: "#f7f7f9",
+  ground: "#ffffff", // crisp white isometric board
+  boardSide: "#e4e7f0",
+  lawn: "#eef2f7", // fallback district pad
+  cobble: "#f4f5f9", // clean light grid paths
+  mortar: "#e2e6ef",
+  curb: "#e6e9f2",
+  stone: "#e2e8f0", // plaza bases & footings
+  water: "#38bdf8",
+  waterLight: "#e0f2fe",
+  ghost: "#ffffff",
+  ghostEdge: "#cbd5e1",
+  wall: "#ffffff", // crisp white architectural walls
+  timberFrame: "#e2e8f0", // clean architectural trim
+  roof: "#9b82f3", // pastel dome accent fallback
+  roofDark: "#8166e3",
+  door: "#64748b",
+  timber: "#94a3b8", // thin steel scaffolding
+  crane: "#f5b82e", // construction crane yellow
+  craneDark: "#d99a16",
+  recovery: "#f59e0b", // amber XAUTOCLAIM recovery
+  window: "#bae6fd", // crisp daylight glass
+  windowOff: "#cbd5e1",
+  lamp: "#fde68a",
+  iron: "#64748b",
+  ink: "#1e2433",
+  gold: "#f5b82e",
   hardhat: "#f6c33b",
-  lavender: "#b9a3ff",
+  lavender: "#8b5cf6",
 };

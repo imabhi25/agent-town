@@ -1,23 +1,22 @@
-// One pastel palette for the whole UI. The CSS custom properties in styles.css mirror these hex
-// values; the Pixi renderer reads the numbers directly.
+// Bright light-mode architectural palette for the harmonized 2D PixiJS schematic.
 export const PALETTE = {
-  bg: 0xf6f1ea, // warm paper
-  ground: 0xe9e2d6,
-  ink: 0x4a4458,
-  planner: 0xcdb4f6, // lavender
-  queue: 0xf9d9a8, // apricot
-  yard: 0xcfe8d5, // sage
-  downstream: 0xa9d6f5, // sky
-  done: 0xb8e6c1, // mint
-  dlq: 0xf5b5b5, // rose
+  bg: 0xf7f7f9,
+  ground: 0xe2e5ee,
+  ink: 0x1e2433,
+  planner: 0xede8fe, // soft lavender
+  queue: 0xfef3d6, // soft cream/gold
+  yard: 0xe4f6ec, // soft mint
+  downstream: 0xe4f2fe, // soft sky
+  done: 0xdcf5e7, // soft emerald
+  dlq: 0xfde7ea, // soft rose
   // worker states
-  idle: 0xb7b0c4, // dusty grey-violet
-  busy: 0x7fb5ef, // blue
-  retrying: 0xf6a85b, // orange
-  failed: 0xe8707a, // red
-  success: 0x6cc788, // green
-  gateOpen: 0x6cc788,
-  gateClosed: 0xe8707a,
+  idle: 0x94a3b8,
+  busy: 0x3b82f6,
+  retrying: 0xf59e0b,
+  failed: 0xef4444,
+  success: 0x16a34a,
+  gateOpen: 0x16a34a,
+  gateClosed: 0xef4444,
 } as const;
 
 export type WorkerStateName = "idle" | "busy" | "retrying" | "failed" | "success";

@@ -42,12 +42,13 @@ export class CityRenderer {
   private lastSnapshot: unknown = null;
   private lastVersion = -1;
   private destroyed = false;
+  private zoomFactor = 1;
 
   constructor(private host: HTMLElement, private hooks: RendererHooks) {}
 
   async init(): Promise<void> {
     await this.app.init({
-      background: PALETTE.bg,
+      backgroundAlpha: 0,
       resizeTo: this.host,
       antialias: true,
       autoDensity: true,
@@ -180,11 +181,33 @@ export class CityRenderer {
     return s;
   }
 
+  zoomBy(factor: number): void {
+    this.zoomFactor = Math.max(0.65, Math.min(2.0, this.zoomFactor * factor));
+    this.layout();
+  }
+
+  resetZoom(): void {
+    this.zoomFactor = 1;
+    this.layout();
+  }
+
   private layout(): void {
     const { width, height } = this.app.screen;
-    const s = Math.min(width / WORLD_W, height / WORLD_H);
+    // On desktop, frame the 2D schematic inside the unobstructed area between the floating left/right
+    // panels and top/bottom bars so no node sits underneath a panel at default zoom.
+    const desktop = width > 960;
+    const padL = desktop ? 312 : 12;
+    const padR = desktop ? 276 : 12;
+    const padT = desktop ? 72 : 12;
+    const padB = desktop ? 64 : 12;
+    const availW = Math.max(240, width - padL - padR);
+    const availH = Math.max(200, height - padT - padB);
+    const base = Math.min(availW / WORLD_W, availH / WORLD_H) * 0.96;
+    const s = base * this.zoomFactor;
     this.world.scale.set(s);
-    this.world.position.set((width - WORLD_W * s) / 2, (height - WORLD_H * s) / 2);
+    const cx = padL + availW / 2;
+    const cy = padT + availH / 2;
+    this.world.position.set(cx - (WORLD_W * s) / 2, cy - (WORLD_H * s) / 2);
   }
 
   // ---- per frame ---------------------------------------------------------------------------

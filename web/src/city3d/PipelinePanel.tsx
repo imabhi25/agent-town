@@ -1,7 +1,9 @@
-// The pipeline panel and the completion banner for the 3D town. Plain DOM (not WebGL), so it is
-// readable by screen readers and testable without a canvas. Everything comes from the TownModel.
+// Right floating Blueprint card: color-coded DAG stages matching the district colors, task status,
+// assigned worker pill, and inline Approve / Reject buttons when an approval gate is active.
+import type { Api, ApiResult } from "../api";
+import { formatWorkerName } from "../eventFeed";
 import { ZONE_COLORS } from "./palette3d";
-import type { BuildingStatus, TownModel } from "./townModel";
+import type { BuildingStatus, TaskView, TownModel } from "./townModel";
 
 const LABEL: Record<BuildingStatus, string> = {
   planned: "planned",
@@ -18,14 +20,43 @@ export function formatElapsed(ms: number): string {
   return s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
 }
 
-export function PipelinePanel({ model }: { model: TownModel }) {
+function taskStatusText(t: TaskView): string {
+  if (t.status === "running" && t.recovering) return "recovering (XAUTOCLAIM)";
+  if (t.status === "retrying") return `retrying (attempt ${t.attempt})`;
+  return LABEL[t.status];
+}
+
+export function PipelinePanel({
+  model,
+  api,
+  notify,
+  off = "",
+  spotlightApproval = false,
+}: {
+  model: TownModel;
+  api?: Api;
+  notify?: (r: ApiResult) => void;
+  off?: string;
+  spotlightApproval?: boolean;
+}) {
   if (model.tasks.length === 0) return null;
   const built = model.tasks.filter((t) => t.status === "succeeded").length;
+  const total = model.tasks.length;
   const done = model.goalStatus === "succeeded";
-  const elapsed = model.startedMs !== null && model.finishedMs !== null ? formatElapsed(model.finishedMs - model.startedMs) : null;
+  const elapsed =
+    model.startedMs !== null && model.finishedMs !== null ? formatElapsed(model.finishedMs - model.startedMs) : null;
+
+  const act = (fn: () => Promise<ApiResult>) => {
+    if (!api) return;
+    void fn().then((r) => notify?.(r));
+  };
+
   return (
-    <section className="panel pipeline" aria-labelledby="pipe-h" data-testid="pipeline">
-      <h2 id="pipe-h">Pipeline</h2>
+    <section className="panel blueprint" aria-labelledby="pipe-h" data-testid="pipeline">
+      <div className="blueprint-head">
+        <h2 id="pipe-h">Blueprint</h2>
+        <span className="blueprint-count">{built}/{total}</span>
+      </div>
       {done && (
         <p className="banner" role="status">
           Town built{elapsed ? ` in ${elapsed}` : ""}: {built} {built === 1 ? "task" : "tasks"}
@@ -33,22 +64,68 @@ export function PipelinePanel({ model }: { model: TownModel }) {
         </p>
       )}
       <ol className="stages">
-        {model.zones.map((z) => (
-          <li key={z.zone}>
-            <span className="stage-head">
-              <b className="badge" style={{ background: ZONE_COLORS[z.zone - 1] }}>{z.zone}</b>
-              <span className="stage-name">Stage {z.zone}</span>
-              <span className="count3d">{z.built}/{z.tasks} built</span>
-            </span>
-            <ul>
-              {model.tasks.filter((t) => t.zone === z.zone).map((t) => (
-                <li key={t.id} className={`task ${t.status}`}>
-                  {t.name} <em>{LABEL[t.status]}{t.status === "retrying" ? ` (attempt ${t.attempt})` : ""}</em>
-                </li>
-              ))}
-            </ul>
-          </li>
-        ))}
+        {model.zones.map((z) => {
+          const color = ZONE_COLORS[(z.zone - 1) % ZONE_COLORS.length];
+          return (
+            <li key={z.zone} className="stage-group">
+              <span className="stage-head">
+                <b className="badge" style={{ background: color }}>{z.zone}</b>
+                <span className="stage-name">Stage {z.zone}</span>
+                <span className="count3d">{z.built}/{z.tasks} built</span>
+              </span>
+              <ul>
+                {model.tasks
+                  .filter((t) => t.zone === z.zone)
+                  .map((t) => {
+                    const cls = t.recovering ? "recovering" : t.status;
+                    const needsApproval = t.status === "awaiting_approval";
+                    return (
+                      <li key={t.id} className={`task ${cls}`}>
+                        <div className="task-row">
+                          <span className="task-dot" style={{ borderColor: color }} aria-hidden="true" />
+                          <span className="task-name">{t.name}</span>
+                          {t.worker && (
+                            <span className="worker-pill">{formatWorkerName(t.worker)}</span>
+                          )}
+                        </div>
+                        <em className="task-status">{taskStatusText(t)}</em>
+                        {needsApproval && api && (
+                          <div
+                            className={spotlightApproval ? "inline-approval spotlight" : "inline-approval"}
+                            role="region"
+                            aria-label="Approvals needed"
+                          >
+                            {spotlightApproval && (
+                              <span className="spotlight-tag">Guided Demo · Click Approve</span>
+                            )}
+                            <div className="row compact">
+                              <button
+                                type="button"
+                                className="primary"
+                                disabled={!!off}
+                                title={off || undefined}
+                                onClick={() => act(() => api.approve(t.id))}
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!!off}
+                                title={off || undefined}
+                                onClick={() => act(() => api.reject(t.id))}
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+              </ul>
+            </li>
+          );
+        })}
       </ol>
     </section>
   );

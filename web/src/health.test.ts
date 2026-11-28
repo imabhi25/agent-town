@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HealthMonitor, OFFLINE_POLL_MS, PILL, WAKE_POLL_MS, WAKE_TIMEOUT_MS, wakeHint, type HealthResult } from "./health";
+import { HealthMonitor, OFFLINE_POLL_MS, PILL, WAKE_POLL_MS, WAKE_TIMEOUT_MS, compactStatus, wakeHint, type HealthResult } from "./health";
 
 function setup(answer: () => HealthResult | "throw" = () => ({ ok: false })) {
   let t = 0;
@@ -161,18 +161,24 @@ describe("wake-up start and hint", () => {
     m.stop();
   });
 
-  it("says how long it has been waking and that the recording plays meanwhile", () => {
+  it("says how long it has been waking and uses calm copy after 120s", () => {
     expect(wakeHint("waking", 12_400)).toBe(
       "Waking the free server (12s). This usually takes under 2 minutes; the recorded trace plays meanwhile.",
     );
     expect(wakeHint("waking", -5)).toContain("(0s)");
+    const calm = wakeHint("waking", 135_000);
+    expect(calm).toContain("Still waking the free server (135s)");
+    expect(calm).not.toContain("under 2 minutes");
   });
 
-  it("explains offline, prefers the backend's reason, and is empty when connected", () => {
+  it("explains offline, prefers the backend's reason, and gives concise status when connected", () => {
     expect(wakeHint("offline", 0)).toBe(
       "The free server has not answered yet. Still trying every 15 seconds; Live turns on by itself.",
     );
     expect(wakeHint("offline", 0, "Live mode is paused.")).toBe("Live mode is paused.");
-    expect(wakeHint("connected", 99_000)).toBe("");
+    expect(wakeHint("connected", 99_000)).toBe("Live backend connected");
+    expect(compactStatus("waking", 14_000)).toBe("Waking (14s)");
+    expect(compactStatus("connected", 0)).toBe("Live");
+    expect(compactStatus("offline", 0)).toBe("Offline");
   });
 });

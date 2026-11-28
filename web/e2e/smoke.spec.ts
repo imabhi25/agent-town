@@ -1,6 +1,5 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 
-// A mock backend: the page connects to ws://localhost:4173/ws, and the test plays the server.
 let seq = 0;
 const event = (type: string, payload: Record<string, unknown> = {}) => {
   seq++;
@@ -30,12 +29,11 @@ async function openTown(page: Page, snap = snapshot()): Promise<Server> {
   const connected = new Promise<void>((resolve) => {
     void page.routeWebSocket(/\/ws$/, (route) => {
       ws = route;
-      route.send(JSON.stringify(snap)); // the real server sends a snapshot first
+      route.send(JSON.stringify(snap));
       resolve();
     });
   });
   await page.route("**/state", (r) => r.fulfill({ json: snap }));
-  // The page starts on a recording and pings /healthz; answering it is what flips it to live.
   await page.route("**/healthz", (r) => r.fulfill({ json: { status: "ok", live: true, sleeping: false } }));
   await page.route(/\/(chaos|dlq|tasks)\//, async (r) => {
     const req = r.request();
@@ -54,15 +52,19 @@ test("draws the map and the first snapshot", async ({ page }) => {
   await expect(page.locator("canvas")).toBeVisible();
   await expect(summary(page)).toContainText("3 workers (0 busy)");
   await expect(summary(page)).toContainText("3 queued");
-  await expect(page.getByTestId("pill")).toHaveText("Live Backend Connected");
+  await expect(page.getByTestId("pill")).toHaveText("Live");
+  await expect(page.getByRole("button", { name: "Zoom in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Zoom out" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reset view" })).toBeVisible();
   await page.screenshot({ path: "test-results/map-idle.png" });
 });
 
-test("events drive the workers, counters, DLQ and circuit gate", async ({ page }) => {
+test("events drive the workers, counters, DLQ badge/replay and circuit gate", async ({ page }) => {
   const server = await openTown(page);
   server.send(event("job.started", { worker: "worker-1", job_id: "job-a" }), event("job.started", { worker: "worker-2", job_id: "job-b" }));
   await expect(summary(page)).toContainText("(2 busy)");
   await expect(summary(page)).toContainText("1 queued");
+  await expect(page.getByTestId("event-stream")).toContainText("Worker 1 claimed");
 
   server.send(event("job.succeeded", { worker: "worker-1", job_id: "job-a" }));
   await expect(summary(page)).toContainText("1 done");
@@ -71,15 +73,18 @@ test("events drive the workers, counters, DLQ and circuit gate", async ({ page }
   await expect(summary(page)).toContainText("(0 busy)");
 
   server.send(event("circuit.opened", { provider: "gemini" }));
-  await expect(summary(page)).toContainText("circuit tripped");
+  await expect(summary(page)).toContainText("Circuit: TRIPPED");
   await expect.poll(() => page.evaluate(() => window.__town?.summary().circuit)).toBe("tripped");
-  await page.waitForTimeout(700); // let the gate finish swinging shut
+  await page.waitForTimeout(700);
   await page.screenshot({ path: "test-results/map-circuit-closed.png" });
   server.send(event("circuit.closed", { provider: "gemini" }));
-  await expect(summary(page)).toContainText("circuit ok");
+  await expect(summary(page)).toContainText("Circuit: OK");
 
   server.send(event("job.dead", { worker: "worker-3", job_id: "dead-job-1234", error: "boom" }));
   await expect(summary(page)).toContainText("1 dead");
+  await expect(page.getByTestId("dlq-badge")).toHaveText("1");
+
+  await page.getByRole("tab", { name: /Chaos & DLQ/ }).click();
   await expect(page.locator("code", { hasText: "dead-job" })).toBeVisible();
   await page.screenshot({ path: "test-results/map-dead.png" });
 
@@ -101,7 +106,7 @@ test("ignores duplicate events (at-least-once delivery)", async ({ page }) => {
   await expect(summary(page)).toContainText("1 done");
 });
 
-test("approval card on the map: approve and reject call the API", async ({ page }) => {
+test("approval card in Blueprint: approve and reject call the API", async ({ page }) => {
   const server = await openTown(page);
   server.send(event("task.awaiting_approval", { goal_id: "g1", task_id: "task-1", name: "Book the hotel" }));
   const card = page.getByRole("region", { name: "Approvals needed" });
@@ -112,8 +117,9 @@ test("approval card on the map: approve and reject call the API", async ({ page 
   await expect(card).toHaveCount(0);
 });
 
-test("chaos panel: kill, start, failure rate and flood", async ({ page }) => {
+test("chaos panel inside Chaos & DLQ tab: kill, start, failure rate and flood", async ({ page }) => {
   const server = await openTown(page);
+  await page.getByRole("tab", { name: /Chaos & DLQ/ }).click();
   await page.getByRole("combobox", { name: /Worker/ }).selectOption("worker-2");
   await page.getByRole("button", { name: "Kill worker" }).click();
   await page.getByRole("button", { name: "Start worker" }).click();
@@ -121,21 +127,21 @@ test("chaos panel: kill, start, failure rate and flood", async ({ page }) => {
   await expect.poll(() => server.posts.map((p) => p.url)).toEqual(["/chaos/kill", "/chaos/start", "/chaos/flood"]);
   expect(server.posts[0].body).toEqual({ worker_id: "worker-2" });
   expect(server.posts[2].body).toEqual({ count: 50 });
-  // the killed worker leaves the map when the server says so
   server.send(event("worker.killed", { worker: "worker-2" }));
   await expect(summary(page)).toContainText("2 workers");
 });
 
 test("a 429 from the backend is shown, not swallowed", async ({ page }) => {
   await openTown(page);
+  await page.getByRole("tab", { name: /Chaos & DLQ/ }).click();
   await page.route("**/chaos/flood", (r) => r.fulfill({ status: 429, json: { detail: "Too many chaos requests. Try again in 3s." } }));
   await page.getByRole("button", { name: /Flood/ }).click();
   await expect(page.getByRole("alert")).toContainText("Too many chaos requests");
 });
 
-test("keyboard: every control is reachable with Tab", async ({ page }) => {
+test("keyboard: controls inside Chaos & DLQ tab are reachable with Tab", async ({ page }) => {
   await openTown(page);
-  // The preset bar comes first in the page; Tab through it until the chaos panel is reached.
+  await page.getByRole("tab", { name: /Chaos & DLQ/ }).click();
   const worker = page.getByRole("combobox", { name: /Worker/ });
   for (let i = 0; i < 30 && !(await worker.evaluate((el) => el === document.activeElement)); i++) {
     await page.keyboard.press("Tab");
@@ -145,11 +151,13 @@ test("keyboard: every control is reachable with Tab", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Kill worker" })).toBeFocused();
 });
 
-test("mobile layout: no horizontal scroll and the panels stack", async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 812 });
+test("mobile layout (390x844): no horizontal scroll and zoom controls work", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await openTown(page);
   await expect(summary(page)).toContainText("3 workers");
   await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Reset view" }).click();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
   await page.screenshot({ path: "test-results/map-mobile.png" });
@@ -157,7 +165,6 @@ test("mobile layout: no horizontal scroll and the panels stack", async ({ page }
 
 test("holds a steady frame rate while 600 events/min stream in", async ({ page }) => {
   const server = await openTown(page);
-  // 10 events per second for 3 seconds, spread over the three workers.
   for (let i = 0; i < 30; i++) {
     const w = `worker-${(i % 3) + 1}`;
     server.send(event("job.started", { worker: w, job_id: `j${i}` }), event(i % 7 === 0 ? "job.retry_scheduled" : "job.succeeded", { worker: w, job_id: `j${i}` }));
@@ -165,5 +172,5 @@ test("holds a steady frame rate while 600 events/min stream in", async ({ page }
   }
   const fps = await page.evaluate(() => window.__town?.fps ?? 0);
   console.log("measured fps (headless, software GL):", Math.round(fps));
-  expect(fps).toBeGreaterThan(20); // CI runners have no GPU; the real 60fps check is the scene perf test + manual
+  expect(fps).toBeGreaterThan(20);
 });

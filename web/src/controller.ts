@@ -81,7 +81,10 @@ export class Controller {
       return this.emit();
     }
     this.emit();
-    if (this.mode === "recorded" && this.presets.length) await this.showPreset(this.presets[0].preset);
+    if (this.mode === "recorded" && this.presets.length) {
+      const initial = this.presets.find((p) => p.preset === "chaos-recovery")?.preset ?? this.presets[0].preset;
+      await this.showPreset(initial);
+    }
   }
 
   /** The visitor picked a recorded preset. */

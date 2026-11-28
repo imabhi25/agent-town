@@ -1,17 +1,18 @@
+// Full-bleed 3D/2D map stage + floating Blueprint right card, bottom single-line stats pill,
+// and bottom-right zoom controls. Left panel receives live overlay state (workerIds, deadJobs, etc.).
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, ApiResult } from "./api";
-import { ApprovalCards, ChaosPanel, DeadLetters, Legend } from "./components";
+import type { ZoomCmd } from "./city3d/Scene3D";
+import { PipelinePanel } from "./city3d/PipelinePanel";
+import { deriveTown } from "./city3d/townModel";
 import type { ViewMode } from "./city3d/webgl";
+import { ApprovalCards, ChaosPanel, DeadLetters, Legend } from "./components";
 import { CityRenderer } from "./renderer";
 import { Scene, type DeadJob, type PendingApproval, type SceneSummary } from "./scene";
 import type { StoreState } from "./store";
-import { deriveTown } from "./city3d/townModel";
-import { PipelinePanel } from "./city3d/PipelinePanel";
 
-// three.js is a separate chunk: it is downloaded only when the 3D view is first shown.
 const Scene3D = lazy(() => import("./city3d/Scene3D"));
 
-/** If the 3D chunk fails to load or the scene throws, tell the page so it can show the 2D map. */
 class Boundary3D extends Component<{ onFail: (why: string) => void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
@@ -25,18 +26,7 @@ class Boundary3D extends Component<{ onFail: (why: string) => void; children: Re
   }
 }
 
-interface Props {
-  state: StoreState;
-  view?: ViewMode;
-  onViewFail?: (why: string) => void;
-  api: Api;
-  floodMax?: number;
-  off?: string; // why the live controls are disabled ("" = enabled)
-  notify?: (r: ApiResult) => void; // lets the page show 429s; default: a local notice line
-  sidebar?: ReactNode; // shown above the pipeline in the right-hand column (presets, playback, prompt)
-}
-
-interface Overlay {
+export interface MapOverlay {
   summary: SceneSummary;
   deadJobs: DeadJob[];
   approvals: PendingApproval[];
@@ -44,7 +34,23 @@ interface Overlay {
   failureRate: number | null;
 }
 
-const EMPTY: Overlay = {
+interface Props {
+  state: StoreState;
+  view?: ViewMode;
+  onViewFail?: (why: string) => void;
+  api: Api;
+  floodMax?: number;
+  off?: string;
+  notify?: (r: ApiResult) => void;
+  spotlightApproval?: boolean;
+  renderLeftPanel?: (ctx: {
+    overlay: MapOverlay;
+    chaosControls: ReactNode;
+    dlqControls: ReactNode;
+  }) => ReactNode;
+}
+
+const EMPTY: MapOverlay = {
   summary: { workers: 0, busy: 0, queue: 0, done: 0, dead: 0, circuit: "ok", approvals: 0 },
   deadJobs: [],
   approvals: [],
@@ -58,21 +64,32 @@ declare global {
   }
 }
 
-export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, off = "", notify: report, sidebar }: Props) {
+export function CityMap({
+  state,
+  api,
+  view = "2d",
+  onViewFail,
+  floodMax = 100,
+  off = "",
+  notify: report,
+  spotlightApproval = false,
+  renderLeftPanel,
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const rendererRef = useRef<CityRenderer | null>(null);
   const stateRef = useRef(state);
-  stateRef.current = state; // the renderer reads the latest store state each frame
+  stateRef.current = state;
   const apiRef = useRef(api);
   apiRef.current = api;
   const offRef = useRef(off);
   offRef.current = off;
   const model = useMemo(() => deriveTown(state), [state.events]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [overlay, setOverlay] = useState<Overlay>(EMPTY);
+  const [overlay, setOverlay] = useState<MapOverlay>(EMPTY);
   const [notice, setNotice] = useState("");
+  const [zoomCmd, setZoomCmd] = useState<ZoomCmd | null>(null);
 
   const notify = (r: ApiResult) => (report ? report(r) : setNotice(r.ok ? "" : r.message));
 
-  // Both views own a Scene; the DOM panels (legend, chaos, DLQ, approvals) read it the same way.
   const showOverlay = (sc: Scene) =>
     setOverlay({
       summary: sc.summary(),
@@ -81,18 +98,18 @@ export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, o
       workerIds: sc.pool.filter((w) => w.active && w.dying === 0).map((w) => w.id).sort(),
       failureRate: sc.failureRate,
     });
+
   const onWorkerTap = (id: string) => {
-    if (!offRef.current) void apiRef.current.killWorker(id).then(notify); // not on a recording
+    if (!offRef.current) void apiRef.current.killWorker(id).then(notify);
   };
-  // 3D has no PixiJS renderer, so a headless Scene (the same event rules as 2D) feeds the DOM panels:
-  // approval cards, dead letters, the worker list, the legend. It polls the store a few times a second.
+
   useEffect(() => {
     if (view !== "3d") return;
     const scene = new Scene();
     let last = -1;
     const tick = () => {
       scene.sync(stateRef.current.snapshot, stateRef.current.events, stateRef.current.epoch);
-      scene.step(1); // let killed workers leave the pool
+      scene.step(1);
       if (scene.version !== last) {
         last = scene.version;
         showOverlay(scene);
@@ -106,6 +123,7 @@ export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, o
       delete window.__town;
     };
   }, [view]);
+
   useEffect(() => {
     if (view !== "2d" || !host.current) return;
     const renderer = new CityRenderer(host.current, {
@@ -113,6 +131,7 @@ export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, o
       onChange: () => showOverlay(renderer.scene),
       onWorkerTap,
     });
+    rendererRef.current = renderer;
     window.__town = {
       get fps() {
         return renderer.fps;
@@ -121,60 +140,108 @@ export function CityMap({ state, api, view = "2d", onViewFail, floodMax = 100, o
     };
     void renderer.init();
     return () => {
+      rendererRef.current = null;
       renderer.destroy();
       delete window.__town;
     };
   }, [view]);
 
+  const handleZoom = (action: ZoomCmd["action"]) => {
+    if (view === "3d") {
+      setZoomCmd((prev) => ({ seq: (prev?.seq ?? 0) + 1, action }));
+      return;
+    }
+    const r = rendererRef.current;
+    if (!r) return;
+    if (action === "in") r.zoomBy(1.18);
+    else if (action === "out") r.zoomBy(0.85);
+    else r.resetZoom();
+  };
+
+  const chaosControls = (
+    <ChaosPanel
+      api={api}
+      workerIds={overlay.workerIds}
+      floodMax={floodMax}
+      serverRate={overlay.failureRate}
+      notify={notify}
+      off={off}
+    />
+  );
+  const dlqControls = (
+    <DeadLetters jobs={overlay.deadJobs} api={api} notify={notify} off={off} />
+  );
+
+  // Approvals already rendered inside Blueprint task rows should not be duplicated below.
+  const taskIds = new Set(model.tasks.map((t) => t.id));
+  const extraApprovals = overlay.approvals.filter((a) => !taskIds.has(a.taskId));
+
   return (
-    <div className="town">
-      <div className="stage">
-        <div className="map-wrap">
-          {view === "2d" ? (
-            <div className="map" ref={host} data-testid="map" />
-          ) : (
-            <div className="map map3d" data-testid="map3d">
-              <Boundary3D onFail={(why) => onViewFail?.(why)}>
-                <Suspense fallback={<p className="muted loading3d">Loading the 3D city…</p>}>
-                  <Scene3D model={model} onWorkerTap={onWorkerTap} />
-                </Suspense>
-              </Boundary3D>
+    <div className="town-workspace">
+      <div className="canvas-layer">
+        {view === "2d" ? (
+          <div className="map" ref={host} data-testid="map" />
+        ) : (
+          <div className="map map3d" data-testid="map3d">
+            <Boundary3D onFail={(why) => onViewFail?.(why)}>
+              <Suspense fallback={<p className="muted loading3d">Loading the 3D city…</p>}>
+                <Scene3D model={model} onWorkerTap={onWorkerTap} zoomCmd={zoomCmd} />
+              </Suspense>
+            </Boundary3D>
+          </div>
+        )}
+      </div>
+
+      {renderLeftPanel?.({ overlay, chaosControls, dlqControls })}
+
+      <aside className="panel-right" aria-label="Blueprint">
+        <PipelinePanel
+          model={model}
+          api={api}
+          notify={notify}
+          off={off}
+          spotlightApproval={spotlightApproval}
+        />
+        {model.tasks.length === 0 && (
+          <section className="panel blueprint empty-blueprint" aria-labelledby="pipe-empty-h">
+            <div className="blueprint-head">
+              <h2 id="pipe-empty-h">Blueprint</h2>
+              <span className="blueprint-count">0/0</span>
             </div>
-          )}
-          <ApprovalCards approvals={overlay.approvals} api={api} notify={notify} off={off} />
-        </div>
-        <Legend summary={overlay.summary} />
+            <p className="muted">
+              No active task DAG yet. Click <strong>Run Chaos Demo</strong> or submit a goal to watch tasks plan and build.
+            </p>
+          </section>
+        )}
+        <ApprovalCards
+          approvals={extraApprovals}
+          api={api}
+          notify={notify}
+          off={off}
+          spotlight={spotlightApproval}
+        />
         {notice && (
           <p className="notice" role="alert">
             {notice}
           </p>
         )}
-        <section className="live-controls" aria-labelledby="live-h">
-          <div className="section-head">
-            <h2 id="live-h">Live controls</h2>
-            {off && <span className="tag">needs the live backend</span>}
-          </div>
-          <p className="muted">
-            Break things on purpose: kill a worker, raise the failure rate or flood the queue, then replay
-            what lands in the dead-letter queue.
-          </p>
-          <div className="panels">
-            <ChaosPanel
-              api={api}
-              workerIds={overlay.workerIds}
-              floodMax={floodMax}
-              serverRate={overlay.failureRate}
-              notify={notify}
-              off={off}
-            />
-            <DeadLetters jobs={overlay.deadJobs} api={api} notify={notify} off={off} />
-          </div>
-        </section>
-      </div>
-      <aside className="side">
-        {sidebar}
-        {view === "3d" && <PipelinePanel model={model} />}
       </aside>
+
+      <div className="bottom-bar">
+        <Legend summary={overlay.summary} />
+      </div>
+
+      <div className="zoom-controls" role="group" aria-label="Canvas zoom">
+        <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => handleZoom("in")}>
+          +
+        </button>
+        <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => handleZoom("out")}>
+          −
+        </button>
+        <button type="button" aria-label="Reset view" title="Reset view" onClick={() => handleZoom("reset")}>
+          Reset
+        </button>
+      </div>
     </div>
   );
 }

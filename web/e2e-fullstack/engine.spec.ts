@@ -18,8 +18,8 @@ const summary = (page: Page) => page.getByTestId("summary");
 /** Open the page and wait until it has switched from the recorded trace to the live backend. */
 async function openLive(page: Page) {
   await page.goto("/");
-  await expect(page.getByTestId("pill")).toHaveText("Live Backend Connected");
-  await expect(page.getByTestId("mode")).toHaveText("Showing: live");
+  await expect(page.getByTestId("pill")).toHaveText("Live");
+  await expect(page.getByTestId("mode")).toHaveText("Live stream");
 }
 
 /** Type a goal and press Plan it, the way a visitor does. Returns the goal id the API created. */
@@ -82,7 +82,8 @@ test("a worker killed mid-job: its job is reclaimed by another worker and the go
     }, { timeout: 30_000 })
     .not.toBe("");
 
-  // Kill it from the chaos panel: a crash, so its Redis message stays unacknowledged.
+  // Kill it from the chaos panel inside Chaos & DLQ tab: a crash, so its Redis message stays unacknowledged.
+  await page.getByRole("tab", { name: /Chaos & DLQ/ }).click();
   await page.locator('section[aria-labelledby="chaos-h"] select').selectOption(victim);
   await page.getByRole("button", { name: "Kill worker" }).click();
   await expect(summary(page)).toContainText("2 workers");
@@ -110,6 +111,7 @@ test("a flood of mock jobs is queued, drained by the workers, and none are lost"
   const before = (await state(request)).queue.succeeded ?? 0;
   const count = 12;
 
+  await page.getByRole("tab", { name: /Chaos & DLQ/ }).click();
   const flood = page.locator('section[aria-labelledby="chaos-h"] input[type="number"]');
   await flood.fill(String(count));
   await page.getByRole("button", { name: `Flood ${count} mock jobs` }).click();

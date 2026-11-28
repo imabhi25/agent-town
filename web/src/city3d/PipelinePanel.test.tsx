@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Api } from "../api";
 import { formatElapsed, PipelinePanel } from "./PipelinePanel";
 import { EMPTY_MODEL, type TaskView, type TownModel } from "./townModel";
 
 afterEach(cleanup);
 
 const task = (over: Partial<TaskView>): TaskView => ({
-  id: "t", key: "t1", name: "Research", stage: 1, zone: 1, slot: 0, status: "planned", jobId: null, worker: null,
+  id: "t", key: "t1", name: "Research", stage: 1, zone: 1, slot: 0, status: "planned", recovering: false, jobId: null, worker: null,
   attempt: 0, retryAtMs: null, needsApproval: false, progress: 0, ...over,
 });
 const model = (tasks: TaskView[], over: Partial<TownModel> = {}): TownModel => ({
@@ -31,6 +32,23 @@ describe("PipelinePanel", () => {
     render(<PipelinePanel model={model([task({ status: "retrying", attempt: 2 })])} />);
     expect(screen.getByText("retrying (attempt 2)")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull(); // no banner until the goal succeeds
+  });
+  it("shows recovering status and worker pill, and supports inline approval", async () => {
+    const api = { approve: vi.fn().mockResolvedValue({ ok: true, status: 200, message: "" }), reject: vi.fn() } as unknown as Api;
+    render(
+      <PipelinePanel
+        model={model([
+          task({ id: "t1", name: "Draft", status: "running", recovering: true }),
+          task({ id: "t2", name: "Publish", status: "awaiting_approval", needsApproval: true, worker: "worker-2" }),
+        ])}
+        api={api}
+        spotlightApproval
+      />,
+    );
+    expect(screen.getByText("recovering (XAUTOCLAIM)")).toBeTruthy();
+    expect(screen.getByText("Worker 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(api.approve).toHaveBeenCalledWith("t2"));
   });
   it("shows the completion banner with time, tasks and retries", () => {
     render(

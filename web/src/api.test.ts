@@ -9,6 +9,7 @@ describe("createApi", () => {
     const f = reply(200, {});
     const api = createApi("http://api", f);
     await api.submitGoal("plan a trip");
+    await api.submitPresetGoal("chaos-recovery");
     await api.killWorker("worker-2");
     await api.killWorker();
     await api.setFailureRate(0.3);
@@ -19,6 +20,7 @@ describe("createApi", () => {
     const calls = f.mock.calls.map(([url, init]) => [url, init.method, init.body]);
     expect(calls).toEqual([
       ["http://api/goals", "POST", '{"prompt":"plan a trip"}'],
+      ["http://api/goals", "POST", '{"preset":"chaos-recovery"}'],
       ["http://api/chaos/kill", "POST", '{"worker_id":"worker-2"}'],
       ["http://api/chaos/kill", "POST", "{}"],
       ["http://api/chaos/mock", "POST", '{"failure_rate":0.3}'],
@@ -27,6 +29,10 @@ describe("createApi", () => {
       ["http://api/tasks/t1/approve", "POST", undefined],
       ["http://api/tasks/t2/reject", "POST", undefined],
     ]);
+  });
+  it("extracts goalId when submitPresetGoal succeeds", async () => {
+    const r = await createApi("http://api", reply(201, { id: "goal-42", status: "planning" })).submitPresetGoal("chaos-recovery");
+    expect(r).toEqual({ ok: true, status: 201, message: "", goalId: "goal-42" });
   });
   it("turns a 429 with a detail into a readable message", async () => {
     const r = await createApi("http://api", reply(429, { detail: "Daily limit reached." })).flood(5);
