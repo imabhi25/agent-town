@@ -15,12 +15,29 @@ from dataclasses import dataclass, field
 
 import asyncpg
 from redis.asyncio import Redis
+from redis.exceptions import ResponseError
 
 from app.dispatcher import STREAM, run_dispatcher
 from app.providers.mock_llm import MockLLM
 from app.recovery import RecoveryConfig
 from app.retry import RetryPolicy
 from app.worker import GROUP, WorkerPool
+
+
+async def pending_messages(redis: Redis) -> int:
+    """Messages delivered but not yet acknowledged (XPENDING) on the jobs stream.
+
+    After Redis loses its data (a wipe), the stream and consumer group are gone until a worker
+    hits NOGROUP and recreates them. No group means no pending-entries list, so the honest
+    count is 0, not an error. Whether jobs are finished is decided by Postgres, not by this.
+    """
+    try:
+        return (await redis.xpending(STREAM, GROUP))["pending"]
+    except ResponseError as e:
+        if "NOGROUP" not in str(e):
+            raise
+        return 0
+
 
 # Short clocks so the run takes seconds. heartbeat_ttl < lease, as in production.
 CHAOS_RECOVERY = RecoveryConfig(lease=0.6, interval=0.1, heartbeat_interval=0.05, heartbeat_ttl=0.4)
@@ -136,7 +153,7 @@ async def run_chaos(
         # killed between commit and XACK), so give XPENDING time to drain.
         drain_deadline = time.monotonic() + 15
         while time.monotonic() < drain_deadline:
-            if (await redis.xpending(STREAM, GROUP))["pending"] == 0:
+            if await pending_messages(redis) == 0:
                 break
             await asyncio.sleep(0.1)
     finally:
@@ -170,4 +187,4 @@ async def _collect(pool: asyncpg.Pool, redis: Redis, job_ids: list, result: Chao
             result.retries += 1
         elif e["type"] == "job.recovered":
             result.recoveries += 1
-    result.pending = (await redis.xpending(STREAM, GROUP))["pending"]
+    result.pending = await pending_messages(redis)
