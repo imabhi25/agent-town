@@ -1,7 +1,7 @@
 // Right floating Blueprint card: color-coded DAG stages matching the district colors, task status,
-// assigned worker pill, and inline Approve / Reject buttons when an approval gate is active.
+// assigned worker role pill, and inline Approve / Reject buttons when an approval gate is active.
+import { agentLabel, districtTitle } from "../agentPersonas";
 import type { Api, ApiResult } from "../api";
-import { formatWorkerName } from "../eventFeed";
 import { ZONE_COLORS } from "./palette3d";
 import type { BuildingStatus, TaskView, TownModel } from "./townModel";
 
@@ -41,7 +41,6 @@ export function PipelinePanel({
 }) {
   if (model.tasks.length === 0) return null;
   const built = model.tasks.filter((t) => t.status === "succeeded").length;
-  const total = model.tasks.length;
   const done = model.goalStatus === "succeeded";
   const elapsed =
     model.startedMs !== null && model.finishedMs !== null ? formatElapsed(model.finishedMs - model.startedMs) : null;
@@ -55,7 +54,9 @@ export function PipelinePanel({
     <section className="panel blueprint" aria-labelledby="pipe-h" data-testid="pipeline">
       <div className="blueprint-head">
         <h2 id="pipe-h">Blueprint</h2>
-        <span className="blueprint-count">{built}/{total}</span>
+        <span className={done ? "blueprint-count done" : "blueprint-count"}>
+          {done ? "Complete" : "Building"}
+        </span>
       </div>
       {done && (
         <p className="banner" role="status">
@@ -66,12 +67,14 @@ export function PipelinePanel({
       <ol className="stages">
         {model.zones.map((z) => {
           const color = ZONE_COLORS[(z.zone - 1) % ZONE_COLORS.length];
+          const groupDone = z.tasks > 0 && z.built === z.tasks;
+          const stageName = z.label || districtTitle(z.zone);
           return (
             <li key={z.zone} className="stage-group">
               <span className="stage-head">
-                <b className="badge" style={{ background: color }}>{z.zone}</b>
-                <span className="stage-name">Stage {z.zone}</span>
-                <span className="count3d">{z.built}/{z.tasks} built</span>
+                <span className="zone-dot" style={{ background: color }} aria-hidden="true" />
+                <span className="stage-name">{stageName}</span>
+                {groupDone && <span className="count3d done">Done</span>}
               </span>
               <ul>
                 {model.tasks
@@ -79,13 +82,18 @@ export function PipelinePanel({
                   .map((t) => {
                     const cls = t.recovering ? "recovering" : t.status;
                     const needsApproval = t.status === "awaiting_approval";
+                    const roleText = t.worker
+                      ? agentLabel(t.worker, t.role)
+                      : t.role || null;
                     return (
                       <li key={t.id} className={`task ${cls}`}>
                         <div className="task-row">
                           <span className="task-dot" style={{ borderColor: color }} aria-hidden="true" />
                           <span className="task-name">{t.name}</span>
-                          {t.worker && (
-                            <span className="worker-pill">{formatWorkerName(t.worker)}</span>
+                          {roleText && (
+                            <span className={t.worker ? "worker-pill" : "worker-pill planned"}>
+                              {roleText}
+                            </span>
                           )}
                         </div>
                         <em className="task-status">{taskStatusText(t)}</em>

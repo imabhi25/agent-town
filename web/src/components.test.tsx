@@ -176,7 +176,7 @@ describe("ChaosDemoBanner", () => {
       />,
     );
     expect(screen.getByTestId("recovery-timer").textContent).toContain("XAUTOCLAIM lease: ~11s left (4.2s)");
-    expect(screen.getByText(/worker-1/)).toBeTruthy();
+    expect(screen.getByText(/Researcher/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancel).toHaveBeenCalled();
   });
@@ -193,7 +193,7 @@ describe("ChaosDemoBanner", () => {
         onSwitchToLive={() => {}}
       />,
     );
-    expect(screen.getByText(/worker-1 killed mid-job, reclaimed by worker-2 in 6.4s/i)).toBeTruthy();
+    expect(screen.getByText(/Researcher paused mid-job, reclaimed by Architect in 6.4s/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Run Again" }));
     expect(onRunAgain).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));

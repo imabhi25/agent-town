@@ -64,7 +64,7 @@ test("events drive the workers, counters, DLQ badge/replay and circuit gate", as
   server.send(event("job.started", { worker: "worker-1", job_id: "job-a" }), event("job.started", { worker: "worker-2", job_id: "job-b" }));
   await expect(summary(page)).toContainText("(2 busy)");
   await expect(summary(page)).toContainText("1 queued");
-  await expect(page.getByTestId("event-stream")).toContainText("Worker 1 claimed");
+  await expect(page.getByTestId("event-stream")).toContainText("Researcher claimed");
 
   server.send(event("job.succeeded", { worker: "worker-1", job_id: "job-a" }));
   await expect(summary(page)).toContainText("1 done");

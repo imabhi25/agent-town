@@ -392,9 +392,8 @@ export function TownStatic({ quality = "high", plan, taken, circuitOpen = false,
         const z = zones[p.stage - 1];
         return (
           <Html key={z.id} position={zoneLabelAt(z)} center zIndexRange={[10, 0]} className="label3d zone">
-            <b className="badge" style={{ background: ZONE_COLORS[p.stage - 1] }}>{p.stage}</b>
+            <span className="zone-dot" style={{ background: ZONE_COLORS[p.stage - 1] }} aria-hidden="true" />
             <strong>{p.name}</strong>
-            <span className="count3d">0/{p.tasks}</span>
           </Html>
         );
       })}

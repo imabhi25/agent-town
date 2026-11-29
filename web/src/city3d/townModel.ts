@@ -27,6 +27,8 @@ export interface TaskView {
   id: string;
   key: string;
   name: string;
+  role: string;
+  group: string;
   stage: number; // DAG stage, 1-based
   zone: number; // zone index 1..zones (stages past the last zone merge into it)
   slot: number; // 0-based position inside the zone, in creation order
@@ -53,7 +55,7 @@ export interface TownModel {
   startedMs: number | null;
   finishedMs: number | null;
   tasks: TaskView[]; // current goal only, creation order
-  zones: { zone: number; tasks: number; built: number }[];
+  zones: { zone: number; tasks: number; built: number; label: string }[];
   workers: WorkerView[];
   circuitOpen: boolean; // llm circuit: every barrier lowers
   deadJobs: number;
@@ -127,7 +129,7 @@ export function deriveTown(state: Pick<StoreState, "events">): TownModel {
       case "task.created":
         if (!inGoal) break;
         tasks.set(str(p.task_id), {
-          id: str(p.task_id), key: str(p.key), name: str(p.name), stage: 1, zone: 1, slot: 0,
+          id: str(p.task_id), key: str(p.key), name: str(p.name), role: str(p.role), group: str(p.group), stage: 1, zone: 1, slot: 0,
           status: "planned", recovering: false, jobId: null, worker: null, attempt: 0, retryAtMs: null,
           needsApproval: p.needs_approval === true, progress: 0,
         });
@@ -305,7 +307,27 @@ export function deriveTown(state: Pick<StoreState, "events">): TownModel {
   }
   const zones = [...next.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([zone, n]) => ({ zone, tasks: n, built: list.filter((t) => t.zone === zone && t.status === "succeeded").length }));
+    .map(([zone, n]) => {
+      const inZone = list.filter((t) => t.zone === zone);
+      const groupCounts = new Map<string, number>();
+      let topGroup = "";
+      let topCount = 0;
+      for (const t of inZone) {
+        if (!t.group) continue;
+        const c = (groupCounts.get(t.group) ?? 0) + 1;
+        groupCounts.set(t.group, c);
+        if (c > topCount) {
+          topGroup = t.group;
+          topCount = c;
+        }
+      }
+      return {
+        zone,
+        tasks: n,
+        built: inZone.filter((t) => t.status === "succeeded").length,
+        label: topGroup,
+      };
+    });
 
   return {
     goalId, goalStatus, startedMs: started, finishedMs: finished, tasks: list, zones,

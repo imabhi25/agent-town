@@ -1,5 +1,6 @@
 // Slim floating top-center toast over the canvas when the Guided Chaos Demo is active.
 import { HOSTED_LEASE_S, LOCAL_LEASE_S, isDemoActive, type DemoState, type DemoStep } from "./chaosDemo";
+import { formatWorkerName } from "./eventFeed";
 
 interface Props {
   demo: DemoState;
@@ -120,13 +121,13 @@ export function ChaosDemoBanner({ demo, onCancel, onReset, onRunAgain, onSwitchT
               {recoveryCallout(demo.elapsedRecoverySeconds)}
             </span>
             <p>
-              Killed <code>{demo.killedWorker}</code> mid-job. Pending until heartbeat expires, then another worker reclaims via <code>XAUTOCLAIM</code>.
+              Killed <strong>{formatWorkerName(demo.killedWorker ?? "")}</strong> mid-job. Pending until heartbeat expires, then another agent reclaims via <code>XAUTOCLAIM</code>.
             </p>
           </div>
         )}
         {demo.step === "reclaimed" && (
           <p>
-            Recovered! <code>{demo.reclaimedBy}</code> reclaimed the job via <code>XAUTOCLAIM</code>{" "}
+            Recovered! <strong>{formatWorkerName(demo.reclaimedBy ?? "")}</strong> reclaimed the job via <code>XAUTOCLAIM</code>{" "}
             in {demo.recoverySeconds?.toFixed(1)}s. Finishing tasks until the approval gate…
           </p>
         )}
@@ -142,7 +143,7 @@ export function ChaosDemoBanner({ demo, onCancel, onReset, onRunAgain, onSwitchT
           <p>
             {demo.statusNote
               ? demo.statusNote
-              : `Demo complete — ${demo.killedWorker ?? "worker"} killed mid-job, reclaimed by ${demo.reclaimedBy ?? "another worker"} in ${demo.recoverySeconds?.toFixed(1) ?? "?"}s, and approved. 0 lost jobs, 1 stored result per task.`}
+              : `Demo complete — ${demo.killedWorker ? formatWorkerName(demo.killedWorker) : "agent"} paused mid-job, reclaimed by ${demo.reclaimedBy ? formatWorkerName(demo.reclaimedBy) : "another agent"} in ${demo.recoverySeconds?.toFixed(1) ?? "?"}s, and approved. 0 lost jobs, 1 stored result per task.`}
           </p>
         )}
         {demo.step === "error" && <p role="alert">{demo.error}</p>}

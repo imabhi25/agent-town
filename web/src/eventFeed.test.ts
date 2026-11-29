@@ -12,16 +12,19 @@ const ev = (type: string, payload: Record<string, unknown> = {}, ts = "2026-01-0
 });
 
 describe("formatWorkerName", () => {
-  it("formats worker-N nicely and leaves custom ids intact", () => {
-    expect(formatWorkerName("worker-2")).toBe("Worker 2");
-    expect(formatWorkerName("live-1")).toBe("live-1");
+  it("maps internal worker ids to number-free personas and prefers task role", () => {
+    expect(formatWorkerName("worker-1")).toBe("Researcher");
+    expect(formatWorkerName("worker-2")).toBe("Architect");
+    expect(formatWorkerName("worker-2", "Designer")).toBe("Designer");
+    expect(formatWorkerName("live-1")).toBe("Researcher");
+    expect(formatWorkerName("worker-1")).not.toMatch(/\d/);
   });
 });
 
 describe("formatEventFeed", () => {
-  it("formats real engine events newest-first and resolves task names for jobs", () => {
+  it("formats real engine events newest-first and resolves task names and roles for jobs", () => {
     const events = [
-      ev("task.created", { goal_id: "g1", task_id: "t1", name: "Draft checklist" }),
+      ev("task.created", { goal_id: "g1", task_id: "t1", name: "Draft checklist", role: "Designer" }),
       ev("task.queued", { goal_id: "g1", task_id: "t1", job_id: "j1" }),
       ev("job.started", { job_id: "j1", worker: "worker-1" }),
       ev("worker.killed", { worker: "worker-1" }),
@@ -35,9 +38,9 @@ describe("formatEventFeed", () => {
     expect(feed.map((x) => x.tag)).toEqual(["APPROVAL", "APPROVAL", "COMMIT", "XAUTOCLAIM", "KILL", "CLAIM"]);
     expect(feed[0].tone).toBe("green");
     expect(feed[1].text).toContain("Publish");
-    expect(feed[2].text).toContain("Worker 2 committed Draft checklist");
-    expect(feed[3].text).toContain("Worker 2 reclaimed Draft checklist from Worker 1");
-    expect(feed[4].text).toBe("Worker 1 killed mid-job");
-    expect(feed[5].text).toBe("Worker 1 claimed Draft checklist");
+    expect(feed[2].text).toContain("Designer committed Draft checklist");
+    expect(feed[3].text).toContain("Designer reclaimed Draft checklist from Researcher");
+    expect(feed[4].text).toBe("Researcher paused mid-job");
+    expect(feed[5].text).toBe("Designer claimed Draft checklist");
   });
 });

@@ -323,9 +323,32 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .playback-meta { display: flex; align-items: center; gap: 8px; }
 .playback-meta progress { flex: 1; height: 6px; accent-color: var(--violet); }
 
-.prompt label { display: grid; gap: 4px; font-size: 0.76rem; font-weight: 600; }
-.prompt-row { display: flex; gap: 6px; }
-.prompt-row input { flex: 1; min-width: 0; }
+.prompt {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fafafe;
+  border: 1px solid #e4e4f0;
+}
+.prompt label { display: grid; gap: 5px; font-size: 0.76rem; font-weight: 600; }
+.prompt-row { display: flex; gap: 5px; }
+.prompt-row input { flex: 1; min-width: 0; padding: 5px 7px; font-size: 0.73rem; }
+.prompt-row button { flex: none; padding: 4px 8px; font-size: 0.75rem; min-height: 29px; }
+.prompt-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.example-chip {
+  min-height: 22px;
+  padding: 2px 8px;
+  font-size: 0.69rem;
+  font-weight: 500;
+  color: #4c1d95;
+  background: #f5f3ff;
+  border-color: #ddd6fe;
+}
+.example-chip:hover:not(:disabled) {
+  background: #ede9fe;
+  border-color: #c4b5fd;
+}
 
 /* Live Event Stream */
 .event-stream-wrap {
@@ -404,13 +427,23 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .blueprint { padding: 12px; display: grid; gap: 10px; }
 .blueprint-head { display: flex; justify-content: space-between; align-items: center; }
 .blueprint-count {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 700;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: #f1f5f9;
   color: var(--ink);
+}
+.blueprint-count.done {
+  background: var(--green-soft);
+  color: #166534;
+}
+.zone-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.14);
 }
 .blueprint .banner {
   margin: 0;
@@ -423,17 +456,9 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 .blueprint .stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .blueprint .stage-head { display: flex; align-items: center; gap: 6px; font-size: 0.78rem; }
-.blueprint .badge {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  font-size: 0.7rem;
-  color: var(--ink);
-}
 .blueprint .stage-name { font-weight: 700; }
-.blueprint .count3d { margin-left: auto; font-size: 0.72rem; color: var(--muted); }
+.blueprint .count3d { margin-left: auto; font-size: 0.7rem; color: var(--muted); font-weight: 600; }
+.blueprint .count3d.done { color: var(--green); }
 .blueprint .stages ul { list-style: none; margin: 5px 0 0 8px; padding: 0 0 0 10px; border-left: 1px solid var(--line); display: grid; gap: 6px; }
 .blueprint .task { display: grid; gap: 2px; font-size: 0.78rem; }
 .blueprint .task-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -445,12 +470,16 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .task.awaiting_approval .task-dot { background: var(--violet); border-color: var(--violet) !important; }
 .task-name { font-weight: 600; }
 .worker-pill {
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--blue-soft);
   color: var(--blue);
+}
+.worker-pill.planned {
+  background: #f1f5f9;
+  color: var(--muted);
 }
 .task-status { font-style: normal; font-size: 0.72rem; color: var(--muted); padding-left: 14px; }
 .task.retrying .task-status, .task.recovering .task-status { color: var(--amber); font-weight: 600; }
@@ -641,16 +670,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   pointer-events: none;
 }
 .label3d.zone { flex-direction: row; align-items: center; gap: 5px; }
-.label3d .badge {
-  display: inline-grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  font-size: 10px;
-  color: var(--ink);
-}
-.label3d .count3d { font-size: 10px; color: var(--muted); font-weight: 600; }
+.label3d .done-check { font-size: 10px; color: var(--green); font-weight: 700; }
+.lot-title3d { max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .label3d.small { font-size: 10px; padding: 2px 7px; font-weight: 600; }
 .label3d.recovering, .label3d.retrying { background: var(--amber-soft); border-color: #fcd34d; color: #92400e; }
 .label3d.dead { background: var(--red-soft); border-color: #fca5a5; color: #991b1b; }
@@ -753,10 +774,18 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     max-height: none;
     order: 5;
   }
+  .label3d.zone {
+    font-size: 9px;
+    padding: 1px 5px;
+  }
   .label3d.zone strong {
-    max-width: 92px;
+    max-width: 62px;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .worker-tag.idle {
+    font-size: 7.5px;
+    padding: 1px 4px;
   }
 }
 

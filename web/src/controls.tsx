@@ -128,9 +128,20 @@ function Playback({ ui, a }: { ui: UiState; a: Actions }) {
   );
 }
 
+export const EXAMPLE_PROMPTS = [
+  "Launch a coffee brand",
+  "Build a realtime chat app",
+  "Plan a hackathon",
+] as const;
+
 export function PromptBox({ ui, a }: { ui: UiState; a: Actions }) {
   const [text, setText] = useState("");
   const off = ui.liveOffReason;
+  const send = (goal: string) => {
+    const trimmed = goal.trim();
+    if (!trimmed || off) return;
+    void a.submitPrompt(trimmed).then(() => setText(""));
+  };
   return (
     <form
       className="prompt"
@@ -138,17 +149,17 @@ export function PromptBox({ ui, a }: { ui: UiState; a: Actions }) {
       title={off || undefined}
       onSubmit={(e) => {
         e.preventDefault();
-        if (text.trim()) void a.submitPrompt(text).then(() => setText(""));
+        send(text);
       }}
     >
       <label>
-        <span>Your own goal</span>
+        <span>Custom goal</span>
         <div className="prompt-row">
           <input
             value={text}
             maxLength={500}
             disabled={!!off}
-            placeholder="e.g. Plan a weekend in Lisbon"
+            placeholder="Describe anything to build..."
             onChange={(e) => setText(e.target.value)}
           />
           <button className="primary" type="submit" disabled={!!off || !text.trim()}>
@@ -156,6 +167,20 @@ export function PromptBox({ ui, a }: { ui: UiState; a: Actions }) {
           </button>
         </div>
       </label>
+      <div className="prompt-chips" role="group" aria-label="Example prompts">
+        {EXAMPLE_PROMPTS.map((example) => (
+          <button
+            key={example}
+            type="button"
+            className="chip example-chip"
+            disabled={!!off}
+            title={off || `Try: ${example}`}
+            onClick={() => send(example)}
+          >
+            {example}
+          </button>
+        ))}
+      </div>
       {off && <p className="muted off">{off}</p>}
     </form>
   );

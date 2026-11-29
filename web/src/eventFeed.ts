@@ -1,4 +1,5 @@
 // Formats real store events into a concise, color-coded Live Event Stream (newest first).
+import { agentLabel } from "./agentPersonas";
 import type { TownEvent } from "./types";
 
 export type EventTone = "blue" | "red" | "amber" | "green" | "violet" | "slate";
@@ -22,16 +23,16 @@ function fmtTime(ts: string): string {
   return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
 }
 
-export function formatWorkerName(id: string): string {
-  if (!id) return "worker";
-  const m = id.match(/^worker-(\d+)$/i);
-  if (m) return `Worker ${m[1]}`;
-  return id;
+export function formatWorkerName(id: string, taskRole?: string | null): string {
+  if (!id) return "Builder";
+  return agentLabel(id, taskRole);
 }
 
 export function formatEventFeed(events: TownEvent[], limit = MAX_FEED): EventFeedItem[] {
   const taskNames = new Map<string, string>();
+  const taskRoles = new Map<string, string>();
   const jobTask = new Map<string, string>();
+  const jobRoles = new Map<string, string>();
   const out: EventFeedItem[] = [];
 
   for (const e of events) {
@@ -39,17 +40,22 @@ export function formatEventFeed(events: TownEvent[], limit = MAX_FEED): EventFee
     if (e.type === "task.created") {
       const tid = str(p.task_id);
       const name = str(p.name);
+      const role = str(p.role);
       if (tid && name) taskNames.set(tid, name);
+      if (tid && role) taskRoles.set(tid, role);
     } else if (e.type === "task.queued") {
       const tid = str(p.task_id);
       const jid = str(p.job_id);
       if (jid && tid) {
         const name = taskNames.get(tid);
+        const role = taskRoles.get(tid);
         if (name) jobTask.set(jid, name);
+        if (role) jobRoles.set(jid, role);
       }
     }
 
     const jobLabel = (jid: string) => jobTask.get(jid) ?? (jid ? `job ${jid.slice(0, 6)}` : "job");
+    const jobRole = (jid: string) => jobRoles.get(jid);
     const worker = str(p.worker);
     const time = fmtTime(e.ts);
 
@@ -67,24 +73,30 @@ export function formatEventFeed(events: TownEvent[], limit = MAX_FEED): EventFee
       case "goal.failed":
         item = { tag: "GOAL", tone: "red", text: str(p.reason) || "Goal failed" };
         break;
-      case "job.started":
-        item = { tag: "CLAIM", tone: "blue", text: `${formatWorkerName(worker)} claimed ${jobLabel(str(p.job_id))}` };
-        break;
-      case "worker.killed":
-        item = { tag: "KILL", tone: "red", text: `${formatWorkerName(worker)} killed mid-job` };
-        break;
-      case "worker.started":
-        item = { tag: "WORKER", tone: "slate", text: `${formatWorkerName(worker)} joined pool` };
-        break;
-      case "job.recovered": {
-        const nextW = formatWorkerName(str(p.new_worker));
-        const prevW = formatWorkerName(str(p.previous_worker));
-        item = { tag: "XAUTOCLAIM", tone: "amber", text: `${nextW} reclaimed ${jobLabel(str(p.job_id))} from ${prevW}` };
+      case "job.started": {
+        const jid = str(p.job_id);
+        item = { tag: "CLAIM", tone: "blue", text: `${formatWorkerName(worker, jobRole(jid))} claimed ${jobLabel(jid)}` };
         break;
       }
-      case "job.succeeded":
-        item = { tag: "COMMIT", tone: "green", text: `${formatWorkerName(worker)} committed ${jobLabel(str(p.job_id))}` };
+      case "worker.killed":
+        item = { tag: "KILL", tone: "red", text: `${formatWorkerName(worker)} paused mid-job` };
         break;
+      case "worker.started":
+        item = { tag: "WORKER", tone: "slate", text: `${formatWorkerName(worker)} joined crew` };
+        break;
+      case "job.recovered": {
+        const jid = str(p.job_id);
+        const role = jobRole(jid);
+        const nextW = formatWorkerName(str(p.new_worker), role);
+        const prevW = formatWorkerName(str(p.previous_worker));
+        item = { tag: "XAUTOCLAIM", tone: "amber", text: `${nextW} reclaimed ${jobLabel(jid)} from ${prevW}` };
+        break;
+      }
+      case "job.succeeded": {
+        const jid = str(p.job_id);
+        item = { tag: "COMMIT", tone: "green", text: `${formatWorkerName(worker, jobRole(jid))} committed ${jobLabel(jid)}` };
+        break;
+      }
       case "task.succeeded": {
         const name = taskNames.get(str(p.task_id)) ?? "task";
         item = { tag: "COMMIT", tone: "green", text: `Task completed: ${name}` };

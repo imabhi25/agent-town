@@ -8,11 +8,11 @@ import { EMPTY_MODEL, type TaskView, type TownModel } from "./townModel";
 afterEach(cleanup);
 
 const task = (over: Partial<TaskView>): TaskView => ({
-  id: "t", key: "t1", name: "Research", stage: 1, zone: 1, slot: 0, status: "planned", recovering: false, jobId: null, worker: null,
+  id: "t", key: "t1", name: "Research", role: "", group: "", stage: 1, zone: 1, slot: 0, status: "planned", recovering: false, jobId: null, worker: null,
   attempt: 0, retryAtMs: null, needsApproval: false, progress: 0, ...over,
 });
 const model = (tasks: TaskView[], over: Partial<TownModel> = {}): TownModel => ({
-  ...EMPTY_MODEL, tasks, zones: [{ zone: 1, tasks: tasks.length, built: tasks.filter((t) => t.status === "succeeded").length }], ...over,
+  ...EMPTY_MODEL, tasks, zones: [{ zone: 1, tasks: tasks.length, built: tasks.filter((t) => t.status === "succeeded").length, label: "" }], ...over,
 });
 
 describe("formatElapsed", () => {
@@ -46,7 +46,9 @@ describe("PipelinePanel", () => {
       />,
     );
     expect(screen.getByText("recovering (XAUTOCLAIM)")).toBeTruthy();
-    expect(screen.getByText("Worker 2")).toBeTruthy();
+    expect(screen.getByText("Architect")).toBeTruthy();
+    expect(screen.getByText("Discovery")).toBeTruthy();
+    expect(screen.queryByText("Stage 1")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(api.approve).toHaveBeenCalledWith("t2"));
   });

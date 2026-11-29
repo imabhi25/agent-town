@@ -109,12 +109,17 @@ describe("live gating", () => {
     expect(screen.getByText("The live backend is waking up.")).toBeTruthy();
   });
 
-  it("the prompt box submits when live is on", () => {
+  it("the prompt box submits typed text or clicking an example chip when live is on", () => {
     const a = actions();
     render(<PromptBox ui={ui({ mode: "live", liveOffReason: "" })} a={a} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "plan a trip" } });
     fireEvent.click(screen.getByRole("button", { name: "Plan it" }));
     expect(a.submitPrompt).toHaveBeenCalledWith("plan a trip");
+
+    fireEvent.click(screen.getByRole("button", { name: "Launch a coffee brand" }));
+    expect(a.submitPrompt).toHaveBeenCalledWith("Launch a coffee brand");
+    expect(screen.getByRole("button", { name: "Build a realtime chat app" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Plan a hackathon" })).toBeTruthy();
   });
 
   it("chaos, DLQ replay and approval buttons are disabled with a tooltip on a recording", () => {

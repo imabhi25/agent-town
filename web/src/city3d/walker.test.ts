@@ -4,7 +4,7 @@ import { EMPTY_MODEL, type TaskView, type TownModel } from "./townModel";
 import { Walker, WALK_SPEED, targetNode } from "./walker";
 
 const task = (over: Partial<TaskView>): TaskView => ({
-  id: "t", key: "t1", name: "t", stage: 1, zone: 1, slot: 0, status: "running", recovering: false, jobId: null, worker: null,
+  id: "t", key: "t1", name: "t", role: "", group: "", stage: 1, zone: 1, slot: 0, status: "running", recovering: false, jobId: null, worker: null,
   attempt: 0, retryAtMs: null, needsApproval: false, progress: 0, ...over,
 });
 const model = (tasks: TaskView[]): TownModel => ({ ...EMPTY_MODEL, tasks });

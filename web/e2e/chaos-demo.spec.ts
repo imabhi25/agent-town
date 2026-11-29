@@ -93,7 +93,7 @@ test("runs the full 1-click Guided Chaos Demo in live mode (desktop and mobile)"
   );
   await expect.poll(() => server.posts.map((p) => p.url)).toContain("/chaos/kill");
   await expect(page.getByTestId("recovery-timer")).toContainText("XAUTOCLAIM lease");
-  await expect(banner).toContainText("worker-1");
+  await expect(banner).toContainText("Researcher");
 
   server.send(
     ev("worker.killed", { worker: "worker-1" }),

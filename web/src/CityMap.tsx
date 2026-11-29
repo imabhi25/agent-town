@@ -206,7 +206,7 @@ export function CityMap({
           <section className="panel blueprint empty-blueprint" aria-labelledby="pipe-empty-h">
             <div className="blueprint-head">
               <h2 id="pipe-empty-h">Blueprint</h2>
-              <span className="blueprint-count">0/0</span>
+              <span className="blueprint-count">Idle</span>
             </div>
             <p className="muted">
               No active task DAG yet. Click <strong>Run Chaos Demo</strong> or submit a goal to watch tasks plan and build.

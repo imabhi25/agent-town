@@ -68,7 +68,7 @@ describe("deriveTown", () => {
     const d = deriveTown(store(done));
     expect(d.tasks[0].status).toBe("succeeded");
     expect(d.workers[0].taskId).toBeNull();
-    expect(d.zones[0]).toEqual({ zone: 1, tasks: 1, built: 1 });
+    expect(d.zones[0]).toEqual({ zone: 1, tasks: 1, built: 1, label: "" });
   });
 
   it("shows a retry with its countdown, then running again", () => {
@@ -209,6 +209,47 @@ describe("deriveTown", () => {
     const m = deriveTown(store([old, ...DIAMOND]));
     expect(m.goalId).toBe("g1");
     expect(m.tasks).toHaveLength(4);
+  });
+
+  it("derives an 8-task, 6-worker Gemma 4 goal with roles and thematic groups across districts", () => {
+    const multi = [
+      created("t1", [], { role: "Researcher", group: "Research" }),
+      created("t2", [], { role: "Scout", group: "Research" }),
+      created("t3", ["t1"], { role: "Architect", group: "Brand" }),
+      created("t4", ["t1", "t2"], { role: "Designer", group: "Brand" }),
+      created("t5", ["t3"], { role: "Builder", group: "Operations" }),
+      created("t6", ["t3", "t4"], { role: "Ops", group: "Operations" }),
+      created("t7", ["t5", "t6"], { role: "Tester", group: "Launch" }),
+      created("t8", ["t7"], { role: "Reviewer", group: "Launch", needs_approval: true }),
+      ev("task.queued", { ...G, task_id: "id-t1", job_id: "j1" }),
+      ev("task.queued", { ...G, task_id: "id-t2", job_id: "j2" }),
+      ev("task.queued", { ...G, task_id: "id-t3", job_id: "j3" }),
+      ev("task.queued", { ...G, task_id: "id-t4", job_id: "j4" }),
+      ev("task.queued", { ...G, task_id: "id-t5", job_id: "j5" }),
+      ev("task.queued", { ...G, task_id: "id-t6", job_id: "j6" }),
+      ev("job.started", { job_id: "j1", worker: "worker-1" }),
+      ev("job.started", { job_id: "j2", worker: "worker-2" }),
+      ev("job.started", { job_id: "j3", worker: "worker-3" }),
+      ev("job.started", { job_id: "j4", worker: "worker-4" }),
+      ev("job.started", { job_id: "j5", worker: "worker-5" }),
+      ev("job.started", { job_id: "j6", worker: "worker-6" }),
+      ev("job.progress", { job_id: "j3", worker: "worker-3", percent: 50 }),
+      ev("worker.killed", { worker: "worker-3" }),
+    ];
+    const m = deriveTown(store(multi));
+    expect(m.tasks).toHaveLength(8);
+    expect(m.workers).toHaveLength(6);
+    expect(m.zones.map((z) => [z.zone, z.label])).toEqual([
+      [1, "Research"],
+      [2, "Brand"],
+      [3, "Operations"],
+      [4, "Launch"],
+      [5, "Launch"],
+    ]);
+    expect(m.tasks[2]).toMatchObject({ recovering: true, worker: null, progress: 0.5 });
+    expect(m.tasks.map((t) => t.role)).toEqual([
+      "Researcher", "Scout", "Architect", "Designer", "Builder", "Ops", "Tester", "Reviewer",
+    ]);
   });
 });
 

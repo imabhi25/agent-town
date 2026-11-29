@@ -5,6 +5,7 @@
 // MAX_WORKERS sprites, reused); the ticker callback allocates nothing; Text is only touched when
 // its string changed; events are applied in ONE batch per frame, and only when the store changed.
 import { Application, Container, Graphics, Sprite, Text, Texture } from "pixi.js";
+import { workerPersona } from "./agentPersonas";
 import { PALETTE, type WorkerStateName } from "./palette";
 import { BUILDINGS, CAPTIONS, GATE, MAX_WORKERS, Scene, WORLD_H, WORLD_W, type Building } from "./scene";
 import type { StoreState } from "./store";
@@ -12,6 +13,18 @@ import type { StoreState } from "./store";
 const FONT = "ui-rounded, 'SF Pro Rounded', system-ui, sans-serif";
 const QUEUE_TOKENS = 12;
 const DLQ_TOKENS = 8;
+const ROLE_MONOS: Record<string, string> = {
+  Researcher: "Re",
+  Architect: "Ar",
+  Builder: "Bu",
+  Designer: "De",
+  Tester: "Te",
+  Reviewer: "Rv",
+  Scout: "Sc",
+  Ops: "Op",
+  Analyst: "An",
+  Writer: "Wr",
+};
 
 export interface RendererHooks {
   getState: () => StoreState;
@@ -249,8 +262,9 @@ export class CityRenderer {
       s.position.set(w.x, w.y);
       this.bodies2[i].tint = PALETTE[w.state as WorkerStateName];
       const lab = this.labels[i];
-      const short = w.id.slice(w.id.lastIndexOf("-") + 1);
-      if (lab.text !== short) lab.text = short;
+      const persona = workerPersona(w.id);
+      const mono = ROLE_MONOS[persona] ?? persona.slice(0, 2);
+      if (lab.text !== mono) lab.text = mono;
       s.alpha = w.dying > 0 ? w.dying : 1;
       s.scale.set(w.dying > 0 ? 0.6 + 0.4 * w.dying : 1);
     }
