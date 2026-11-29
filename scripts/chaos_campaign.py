@@ -42,11 +42,9 @@ from redis.asyncio import from_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.chaos import submit_jobs
+from app.chaos import pending_messages, submit_jobs
 from app.checker import KINDS, check
 from app.db import create_pool
-from app.dispatcher import STREAM
-from app.worker import GROUP
 
 TABLES = "TRUNCATE goals, tasks, jobs, job_outputs, outbox, events CASCADE"
 ROOT = Path(__file__).resolve().parent.parent
@@ -285,7 +283,9 @@ async def run_once(
         drain_end = time.monotonic() + args.drain
         pending = -1
         while time.monotonic() < drain_end:
-            pending = (await redis.xpending(STREAM, GROUP))["pending"]
+            # A wipe right before the drain leaves no consumer group until a worker recreates
+            # it; XPENDING would raise NOGROUP (CI run 46209136785). See pending_messages.
+            pending = await pending_messages(redis)
             if await unfinished() == 0 and pending == 0:
                 break
             await asyncio.sleep(0.2)
