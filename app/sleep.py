@@ -36,6 +36,12 @@ class SleepGate:
             self._awake.clear()
         return self.sleeping
 
+    def nudge(self) -> None:
+        """New work reached the stream (a job was published or a retry came due): cut idle
+        workers' back-off sleeps short so they read now, without counting as visitor activity
+        (the idle clock is not reset)."""
+        self._activity.set()
+
     async def wait_awake(self, stop: asyncio.Event) -> None:
         """Return when awake or when `stop` is set, whichever is first."""
         if self._awake.is_set():

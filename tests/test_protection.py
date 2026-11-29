@@ -351,12 +351,49 @@ def test_live_demo_profile_values():
 
     s = Settings(live_demo=True)
     assert (s.worker_count, s.heartbeat_interval, s.heartbeat_ttl, s.lease_seconds) == (
-        2,
+        6,
         10,
         30,
         45,
     )
-    assert s.worker_block_ms == 5000 and s.embedded_workers
+    assert s.worker_block_ms == 5000 and s.worker_idle_backoff_max == 20 and s.embedded_workers
     assert s.heartbeat_ttl < s.lease_seconds
     normal = Settings()
-    assert not normal.live_demo and normal.worker_count == 4 and normal.worker_block_ms == 500
+    assert not normal.live_demo and normal.worker_count == 6 and normal.worker_block_ms == 500
+    assert normal.worker_idle_backoff_max == 0
+
+
+def test_six_live_workers_fit_the_upstash_free_tier():
+    """Idle cost while awake, per worker: a heartbeat SET, a recovery check (GET + XAUTOCLAIM) and
+    a blocking read per (block + max back-off). Measured on a local run: 1.17 commands/s for six
+    idle workers plus the API's own loops. Two awake hours every day (24 visits a day, a busy month
+    for a portfolio demo) must stay under two thirds of the guarded budget (the guard turns live
+    mode off at 90% of 500K), leaving the rest for the goals themselves."""
+    from app.config import Settings
+
+    s = Settings(live_demo=True)
+    per_worker = (
+        1 / s.heartbeat_interval
+        + 2 / s.recovery_interval
+        + 1 / (s.worker_block_ms / 1000 + s.worker_idle_backoff_max)
+    )
+    awake_hours_per_month = 2 * 30
+    monthly = per_worker * s.worker_count * 3600 * awake_hours_per_month
+    assert monthly < 2 / 3 * s.redis_monthly_limit * s.redis_budget_guard_ratio, monthly
+
+
+async def test_nudge_cuts_an_idle_back_off_short():
+    import asyncio
+    import time
+
+    from app.sleep import SleepGate
+
+    gate = SleepGate(enabled=True)
+    started = time.monotonic()
+    sleeper = asyncio.create_task(gate.idle_sleep(20))
+    await asyncio.sleep(0.05)
+    last_activity = gate.last_activity
+    gate.nudge()
+    await asyncio.wait_for(sleeper, timeout=1)
+    assert time.monotonic() - started < 1
+    assert gate.last_activity == last_activity  # a nudge is not visitor activity

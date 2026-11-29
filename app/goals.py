@@ -81,6 +81,9 @@ async def store_plan(conn: asyncpg.Connection, goal_id: UUID, plan: PlanModel, s
                 "name": t.name,
                 "depends_on": [str(d) for d in depends_on],
                 "needs_approval": t.needs_approval,
+                # Live planner labels, only when present (presets and recorded traces have none).
+                **({"role": t.role} if t.role else {}),
+                **({"group": t.group} if t.group else {}),
             },
         )
     await advance_goal(conn, goal_id)  # start the tasks that have no dependencies

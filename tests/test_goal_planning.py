@@ -1,7 +1,9 @@
 """POST /goals -> planner job -> stored tasks, against real Postgres and Redis."""
 
+import json
+
 from helpers import CountingMock, _acked, _wait_for
-from test_planner import VALID, FakeClient
+from test_planner import RICH, VALID, FakeClient
 
 from app.budget import DailyCap
 from app.dispatcher import STREAM, publish_pending
@@ -60,6 +62,19 @@ async def test_valid_gemini_plan_is_stored(client, pool, redis):
     goal = (await client.get(f"/goals/{goal_id}")).json()
     assert goal["plan_source"] == "gemini" and len(goal["tasks"]) == 3
     await redis.delete("gemini:calls:2026-02-01")
+
+
+async def test_gemma_roles_and_groups_reach_the_task_events(client, pool, redis):
+    gemini = GeminiPlanner(FakeClient(RICH), "gemma-4-26b-a4b-it", DailyCap(redis, 50))
+    goal_id = await _plan_goal(client, pool, redis, planner=gemini)
+    goal = (await client.get(f"/goals/{goal_id}")).json()
+    assert goal["plan_source"] == "gemini" and len(goal["tasks"]) == 8
+    rows = await pool.fetch("SELECT payload FROM events WHERE type = 'task.created' ORDER BY id")
+    created = {p["key"]: p for p in (json.loads(r["payload"]) for r in rows)}
+    assert created["t1"]["role"] == "Researcher" and created["t1"]["group"] == "Research"
+    assert created["t8"]["role"] == "Reviewer" and created["t8"]["needs_approval"]
+    # Both root tasks start at once: the plan is parallel, not a chain.
+    assert sum(t["status"] == "queued" for t in goal["tasks"]) == 2
 
 
 async def test_invalid_gemini_output_stores_the_fallback_plan(client, pool, redis):

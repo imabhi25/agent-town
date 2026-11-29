@@ -557,7 +557,8 @@ async def run_delayed_mover(
         if gate is not None:
             await gate.wait_awake(stop)
         try:
-            await move_due_jobs(pool, redis)
+            if await move_due_jobs(pool, redis) and gate is not None:
+                gate.nudge()  # wake idle workers for the retries that just came due
             if gate is not None and gate.enabled:
                 gate.delayed.clear()  # clear BEFORE looking, so a concurrent zadd is not missed
                 if await redis.zcard(DELAYED_KEY) == 0:
@@ -802,7 +803,7 @@ def build_worker_pool(
         planner=planner,
         protection=Protection(pool, redis),
         gate=gate,
-        idle_backoff_max=5.0 if settings.live_demo else 0.0,
+        idle_backoff_max=settings.worker_idle_backoff_max,
     )
 
 
