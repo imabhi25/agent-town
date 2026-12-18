@@ -6,7 +6,7 @@
 //    not picked anything yet, the page switches to live by itself.
 //  - Every switch resets the store first, so recorded and live events never share a view.
 //  - If the live socket drops, fall back to a recording and say why.
-import type { ApiResult } from "./api";
+import type { ApiResult, GoalApiResult } from "./api";
 import type { Connection } from "./connection";
 import type { HealthMonitor, HealthState } from "./health";
 import type { Replayer, PlayState, ReplaySink } from "./replay";
@@ -22,11 +22,12 @@ export interface ControllerDeps {
   loadTrace: (preset: string) => Promise<Trace>;
   makeReplayer: (trace: Trace, sink: ReplaySink, onChange: () => void) => Replayer;
   makeConnection: (store: TownStore) => Connection;
-  submitGoal: (prompt: string) => Promise<ApiResult>;
+  submitGoal: (prompt: string) => Promise<GoalApiResult>;
 }
 
 export interface UiState {
   mode: Mode;
+  goal?: { prompt: string; id: string | null };
   presets: PresetInfo[];
   preset: string | null;
   loading: boolean;
@@ -52,6 +53,7 @@ export class Controller {
   private loading = false;
   private error = "";
   private notice = "";
+  private goal: UiState["goal"];
   private replayer: Replayer | null = null;
   private conn: Connection | null = null;
   private token = 0; // bumped on every switch: a slow trace load from before the switch is ignored
@@ -115,10 +117,16 @@ export class Controller {
   }
 
   async submitPrompt(prompt: string): Promise<ApiResult | null> {
-    if (this.mode !== "live" || !prompt.trim()) return null;
-    const r = await this.deps.submitGoal(prompt.trim());
-    this.notice = r.ok ? "" : r.status === 429 ? `${r.message} ${TOO_MANY}`.trim() : r.message;
+    if (this.mode !== "live" || !prompt.trim() || this.goal?.id === null) return null;
+    const previous = this.goal;
+    const pending = { prompt: prompt.trim(), id: null };
+    this.goal = pending;
+    this.notice = "";
     this.emit();
+    const r = await this.deps.submitGoal(pending.prompt);
+    if (this.goal !== pending) return r; // switched modes during the request
+    this.goal = r.ok && r.goalId ? { ...pending, id: r.goalId } : previous;
+    this.report(r);
     return r;
   }
 
@@ -176,6 +184,7 @@ export class Controller {
   }
 
   private stopSources() {
+    this.goal = undefined;
     this.replayer?.dispose();
     this.replayer = null;
     this.conn?.stop();
@@ -212,6 +221,7 @@ export class Controller {
     const r = this.replayer;
     return {
       mode: this.mode,
+      goal: this.goal,
       presets: this.presets,
       preset: this.preset,
       loading: this.loading,

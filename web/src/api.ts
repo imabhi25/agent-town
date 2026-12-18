@@ -11,7 +11,7 @@ export interface GoalApiResult extends ApiResult {
 }
 
 export interface Api {
-  submitGoal(prompt: string): Promise<ApiResult>;
+  submitGoal(prompt: string): Promise<GoalApiResult>;
   submitPresetGoal(preset: string): Promise<GoalApiResult>;
   killWorker(workerId?: string): Promise<ApiResult>;
   startWorker(): Promise<ApiResult>;
@@ -51,13 +51,14 @@ export function createApi(baseUrl: string, fetchFn: typeof fetch = fetch): Api {
     }
   }
   const post = (path: string, body?: unknown) => postJson(path, body).then((x) => x.result);
+  async function submit(body: { prompt: string } | { preset: string }): Promise<GoalApiResult> {
+    const response = await postJson("/goals", body);
+    const id = (response.body as { id?: unknown } | null)?.id;
+    return typeof id === "string" ? { ...response.result, goalId: id } : response.result;
+  }
   return {
-    submitGoal: (prompt) => post("/goals", { prompt }),
-    submitPresetGoal: async (preset) => {
-      const { result, body } = await postJson("/goals", { preset });
-      const id = (body as { id?: unknown } | null)?.id;
-      return typeof id === "string" ? { ...result, goalId: id } : result;
-    },
+    submitGoal: (prompt) => submit({ prompt }),
+    submitPresetGoal: (preset) => submit({ preset }),
     killWorker: (id) => post("/chaos/kill", id ? { worker_id: id } : {}),
     startWorker: () => post("/chaos/start", {}),
     setFailureRate: (rate) => post("/chaos/mock", { failure_rate: rate }),

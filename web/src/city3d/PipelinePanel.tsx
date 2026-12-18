@@ -28,12 +28,14 @@ function taskStatusText(t: TaskView): string {
 
 export function PipelinePanel({
   model,
+  demoPlanner = false,
   api,
   notify,
   off = "",
   spotlightApproval = false,
 }: {
   model: TownModel;
+  demoPlanner?: boolean;
   api?: Api;
   notify?: (r: ApiResult) => void;
   off?: string;
@@ -54,8 +56,9 @@ export function PipelinePanel({
     <section className="panel blueprint" aria-labelledby="pipe-h" data-testid="pipeline">
       <div className="blueprint-head">
         <h2 id="pipe-h">Blueprint</h2>
+        {demoPlanner && <span className="demo-planner">Demo planner</span>}
         <span className={done ? "blueprint-count done" : "blueprint-count"}>
-          {done ? "Complete" : "Building"}
+          {done ? "Complete" : model.goalStatus === "failed" ? "Failed" : "Building"}
         </span>
       </div>
       {done && (

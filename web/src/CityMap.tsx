@@ -1,10 +1,10 @@
 // Full-bleed 3D/2D map stage + floating Blueprint right card, bottom single-line stats pill,
 // and bottom-right zoom controls. Left panel receives live overlay state (workerIds, deadJobs, etc.).
-import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, ApiResult } from "./api";
 import type { ZoomCmd } from "./city3d/Scene3D";
 import { PipelinePanel } from "./city3d/PipelinePanel";
-import { deriveTown } from "./city3d/townModel";
+import type { TownModel } from "./city3d/townModel";
 import type { ViewMode } from "./city3d/webgl";
 import { ApprovalCards, ChaosPanel, DeadLetters, Legend } from "./components";
 import { CityRenderer } from "./renderer";
@@ -36,6 +36,10 @@ export interface MapOverlay {
 
 interface Props {
   state: StoreState;
+  model: TownModel;
+  planning: boolean;
+  failed: boolean;
+  demoPlanner: boolean;
   view?: ViewMode;
   onViewFail?: (why: string) => void;
   api: Api;
@@ -66,6 +70,10 @@ declare global {
 
 export function CityMap({
   state,
+  model,
+  planning,
+  failed,
+  demoPlanner,
   api,
   view = "2d",
   onViewFail,
@@ -83,7 +91,6 @@ export function CityMap({
   apiRef.current = api;
   const offRef = useRef(off);
   offRef.current = off;
-  const model = useMemo(() => deriveTown(state), [state.events]); // eslint-disable-line react-hooks/exhaustive-deps
   const [overlay, setOverlay] = useState<MapOverlay>(EMPTY);
   const [notice, setNotice] = useState("");
   const [zoomCmd, setZoomCmd] = useState<ZoomCmd | null>(null);
@@ -190,6 +197,17 @@ export function CityMap({
             </Boundary3D>
           </div>
         )}
+        <div className="zoom-controls" role="group" aria-label="Canvas zoom">
+          <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => handleZoom("in")}>
+            +
+          </button>
+          <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => handleZoom("out")}>
+            −
+          </button>
+          <button type="button" aria-label="Reset view" title="Reset view" onClick={() => handleZoom("reset")}>
+            Reset
+          </button>
+        </div>
       </div>
 
       {renderLeftPanel?.({ overlay, chaosControls, dlqControls })}
@@ -197,6 +215,7 @@ export function CityMap({
       <aside className="panel-right" aria-label="Blueprint">
         <PipelinePanel
           model={model}
+          demoPlanner={demoPlanner}
           api={api}
           notify={notify}
           off={off}
@@ -206,10 +225,11 @@ export function CityMap({
           <section className="panel blueprint empty-blueprint" aria-labelledby="pipe-empty-h">
             <div className="blueprint-head">
               <h2 id="pipe-empty-h">Blueprint</h2>
-              <span className="blueprint-count">Idle</span>
+              <span className="blueprint-count">{planning ? "Planning" : failed ? "Failed" : "Idle"}</span>
             </div>
-            <p className="muted">
-              No active task DAG yet. Click <strong>Run Chaos Demo</strong> or submit a goal to watch tasks plan and build.
+            <p className="muted" role="status">
+              {planning ? "Breaking your goal into tasks…" : failed ? "Planning failed. Try another goal." :
+                <>Click <strong>Run Chaos Demo</strong> or submit a goal to watch tasks plan and build.</>}
             </p>
           </section>
         )}
@@ -229,18 +249,6 @@ export function CityMap({
 
       <div className="bottom-bar">
         <Legend summary={overlay.summary} />
-      </div>
-
-      <div className="zoom-controls" role="group" aria-label="Canvas zoom">
-        <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => handleZoom("in")}>
-          +
-        </button>
-        <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => handleZoom("out")}>
-          −
-        </button>
-        <button type="button" aria-label="Reset view" title="Reset view" onClick={() => handleZoom("reset")}>
-          Reset
-        </button>
       </div>
     </div>
   );
