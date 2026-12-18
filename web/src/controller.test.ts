@@ -234,6 +234,17 @@ describe("Controller", () => {
     expect(s.ctl.getUi().mode).toBe("live"); // stays live; presets are one click away
   });
 
+  it("shows the submitted goal before the POST resolves and ignores a late response after switching", async () => {
+    const s = setup({ submit: () => ({ ok: true, status: 201, message: "", goalId: "g1" }) });
+    await s.ctl.init();
+    await s.backendComesUp();
+    const response = s.ctl.submitPrompt("  plan a trip ");
+    expect(s.ctl.getUi().goal).toEqual({ prompt: "plan a trip", id: null });
+    await s.ctl.goRecorded();
+    await response;
+    expect(s.ctl.getUi().goal).toBeUndefined();
+  });
+
   it("keeps the chosen speed across presets", async () => {
     const s = setup();
     await s.ctl.init();

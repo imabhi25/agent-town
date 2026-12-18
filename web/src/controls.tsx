@@ -136,7 +136,7 @@ export const EXAMPLE_PROMPTS = [
 
 export function PromptBox({ ui, a }: { ui: UiState; a: Actions }) {
   const [text, setText] = useState("");
-  const off = ui.liveOffReason;
+  const off = ui.liveOffReason || (ui.goal?.id === null ? "Submitting goal…" : "");
   const send = (goal: string) => {
     const trimmed = goal.trim();
     if (!trimmed || off) return;

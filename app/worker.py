@@ -437,13 +437,11 @@ async def handle_message(
         # Without it a hung call would hold the job locked forever (heartbeats only prove the
         # process is alive).
         if fields.get("type") == "planner":
-            result = await asyncio.wait_for(
-                make_plan(
-                    payload.get("prompt", ""),
-                    planner,
-                    settings.planner,
-                    payload.get("preset"),
-                ),
+            result = await make_plan(
+                payload.get("prompt", ""),
+                planner,
+                settings.planner,
+                payload.get("preset"),
                 timeout=provider_timeout,
             )
             output = {"source": result.source, "tasks": [t.model_dump() for t in result.plan.tasks]}
@@ -458,7 +456,7 @@ async def handle_message(
             if fields.get("type") == "task":
                 # A goal's task is a building in the town: report how far along it is.
                 extra["on_progress"] = _progress_reporter(pool, job_id, worker_id, fence)
-                if getattr(provider, "routes_real", False):
+                if getattr(provider, "routes_real", False) and not payload.get("demo_plan"):
                     extra["real"] = True
             output = await asyncio.wait_for(
                 provider.complete(

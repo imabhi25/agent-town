@@ -1,13 +1,18 @@
 """POST /goals -> planner job -> stored tasks, against real Postgres and Redis."""
 
+import asyncio
 import json
 
+import pytest
+from google.genai import errors
 from helpers import CountingMock, _acked, _wait_for
 from test_planner import RICH, VALID, FakeClient
 
 from app.budget import DailyCap
 from app.dispatcher import STREAM, publish_pending
 from app.planner import GeminiPlanner
+from app.providers.gemini_llm import RoutingProvider
+from app.retry import DLQ_STREAM
 from app.worker import WorkerPool
 
 
@@ -62,6 +67,43 @@ async def test_valid_gemini_plan_is_stored(client, pool, redis):
     goal = (await client.get(f"/goals/{goal_id}")).json()
     assert goal["plan_source"] == "gemini" and len(goal["tasks"]) == 3
     await redis.delete("gemini:calls:2026-02-01")
+
+
+@pytest.mark.parametrize("failure", [429, 503, 599, "timeout"])
+async def test_gemini_outage_runs_demo_plan_without_retry_or_dlq(client, pool, redis, failure):
+    fake = FakeClient()
+    if failure == "timeout":
+
+        async def hang(**kwargs):
+            fake.calls.append(kwargs)
+            await asyncio.sleep(30)
+
+        fake.aio.models.generate_content = hang
+    else:
+        fake.replies.append(errors.APIError(failure, {"error": {"message": "Unavailable"}}))
+
+    cap = DailyCap(redis, 50)
+    planner = GeminiPlanner(fake, "m", cap)
+    provider = RoutingProvider(CountingMock(), fake, "m", cap)
+    await client.post("/goals", json={"prompt": "launch a newsletter"})
+    await publish_pending(pool, redis)
+    workers = WorkerPool(
+        pool, redis, provider, size=1, block_ms=50, planner=planner, provider_timeout=0.25
+    )
+    await workers.start()
+    try:
+        await _wait_for(lambda: pool.fetchval("SELECT status <> 'planning' FROM goals"))
+        assert await pool.fetchval("SELECT plan_source FROM goals") == "mock"
+        assert await pool.fetchval("SELECT count(*) FROM tasks") == 4
+        assert await publish_pending(pool, redis) == 1
+        await _wait_for(
+            lambda: pool.fetchval("SELECT status = 'succeeded' FROM tasks WHERE key='t1'")
+        )
+        assert len(fake.calls) == 1
+        assert await pool.fetchval("SELECT max(attempts) FROM jobs") == 1
+        assert not await redis.xlen(DLQ_STREAM)
+    finally:
+        await workers.stop()
 
 
 async def test_gemma_roles_and_groups_reach_the_task_events(client, pool, redis):

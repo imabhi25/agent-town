@@ -115,7 +115,7 @@ test.describe("backend unreachable", () => {
 });
 
 test.describe("backend wakes up", () => {
-  async function wake(page: Page, opts: { goals?: number; planner?: string } = {}) {
+  async function wake(page: Page, opts: { goals?: number; planner?: string; goalId?: string } = {}) {
     let ws!: WebSocketRoute;
     const connected = new Promise<void>((resolve) => {
       void page.routeWebSocket(/\/ws$/, (route) => {
@@ -133,7 +133,7 @@ test.describe("backend wakes up", () => {
     await page.route("**/goals", async (r) => {
       posts.push(r.request().postData() ?? "");
       if (opts.goals === 429) return r.fulfill({ status: 429, json: { detail: "Daily live-goal cap reached." } });
-      await r.fulfill({ status: 201, json: { id: "g1", status: "planning" } });
+      await r.fulfill({ status: 201, json: { id: opts.goalId ?? "g1", status: "planning" } });
     });
     return { connected, send: (m: unknown) => ws.send(JSON.stringify(m)), close: () => ws.close(), posts };
   }
@@ -179,7 +179,55 @@ test.describe("backend wakes up", () => {
     await page.getByRole("button", { name: "Plan it" }).click();
     await expect(page.getByTestId("notice")).toContainText("Daily live-goal cap reached.");
     await expect(page.getByTestId("notice")).toContainText("Pick a preset");
+    await expect(page.locator(".goal-card")).not.toContainText("Planning");
+    await expect(page.getByRole("complementary", { name: "Blueprint" })).toContainText("Idle");
     expect(live.posts).toEqual(['{"prompt":"Plan a weekend in Lisbon"}']);
+  });
+
+  test("a new goal replaces the old Blueprint until its own demo plan arrives", async ({ page }) => {
+    const live = await wake(page);
+    await page.goto("/");
+    await live.connected;
+    let id = 0;
+    const send = (type: string, payload: Record<string, unknown>) => live.send({
+      type: "events", events: [{ id: ++id, stream_id: `${id}-0`, ts: new Date().toISOString(), type, payload }],
+    });
+    const card = page.locator(".goal-card");
+    const blueprint = page.getByRole("complementary", { name: "Blueprint" });
+    send("task.created", { goal_id: "old", task_id: "old-task", name: "Old task" });
+    await expect(blueprint).toContainText("Old task");
+    await page.getByRole("button", { name: "Plan a hackathon" }).click();
+    await expect(card).toContainText("Plan a hackathon");
+    await expect(card).toContainText("Planning");
+    await expect(blueprint).toContainText("Planning");
+    await expect(blueprint).not.toContainText("Old task");
+    send("task.created", { goal_id: "other", task_id: "other-task", name: "Other task" });
+    send("goal.planned", { goal_id: "g1", source: "mock" });
+    send("task.created", { goal_id: "g1", task_id: "new-task", name: "Book venue" });
+    await expect(blueprint).toContainText("Book venue");
+    await expect(blueprint).toContainText("Demo planner");
+    await expect(blueprint).not.toContainText("Other task");
+    await expect(card).not.toContainText("Planning");
+    await expect(card).toContainText("Plan a hackathon");
+    await page.getByRole("button", { name: "Recorded", exact: true }).click();
+    await expect(card).not.toContainText("Plan a hackathon");
+    await expect(blueprint).not.toContainText("Demo planner");
+  });
+
+  test("live controls fit the sidebar and the phone viewport", async ({ page }) => {
+    const live = await wake(page);
+    await page.goto("/");
+    await live.connected;
+    await page.getByRole("textbox").fill("x".repeat(500));
+    await page.getByRole("button", { name: "Plan it" }).click();
+    await expect(page.locator(".goal-card")).toContainText("Planning");
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(page.getByRole("heading", { name: "Agent Town" })).toBeInViewport();
+      await expect(page.getByRole("button", { name: "Plan it" })).toBeInViewport({ ratio: 1 });
+      expect(await page.locator(".tab-body").evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
   });
 
   test("falls back to a recording when the live socket drops", async ({ page }) => {
@@ -204,7 +252,7 @@ test.describe("backend wakes up", () => {
 
   test("live mode shows prompt box + 3 example chips at top and renders 6+ workers / 8+ tasks without numbered labels", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const live = await wake(page);
+    const live = await wake(page, { goalId: "g8" });
     await page.goto("/");
     await live.connected;
     await expect(page.getByTestId("mode")).toHaveText("Live stream");

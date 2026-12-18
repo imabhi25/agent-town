@@ -6,6 +6,7 @@ Gemini output is never trusted: it is parsed with Pydantic, checked for unknown 
 cycles, retried once if invalid, and replaced by a generic fallback plan if it is still invalid.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -277,8 +278,11 @@ class GeminiPlanner:
                     )
                     structured = False
                     continue
-                # Surface as a ProviderError so the job's normal retry rules apply (429/5xx retry).
                 raise ProviderError(int(e.code or 500), f"gemini: {e.message}") from e
+            except Exception as e:
+                # SDK transports vary by version. Limit this guard to the external call
+                # so cancellation, budget errors and plan validation stay separate.
+                raise ProviderError(503, f"Gemini call failed ({type(e).__name__})") from e
             try:
                 plan = PlanModel.model_validate_json(_json_text(response.text or ""))
                 return PlanResult(plan, "gemini")
@@ -385,18 +389,30 @@ def fixed_plan(preset: str) -> PlanModel:
 
 
 async def make_plan(
-    prompt: str, gemini: Planner | None, mode: str = "gemini", preset: str | None = None
+    prompt: str,
+    gemini: Planner | None,
+    mode: str = "gemini",
+    preset: str | None = None,
+    *,
+    timeout: float | None = None,
 ) -> PlanResult:
     """Pick the planner. "fixed": a preset template, never an LLM (a job without a valid preset,
     for example one queued before the switch, gets the deterministic mock plan). "gemini": Gemini
-    when configured and under the daily cap, otherwise the mock."""
+    when available and under the daily cap, otherwise the mock."""
     if mode == "fixed":
         if preset in PRESETS:
             return PlanResult(fixed_plan(preset), "fixed")
         return await MockPlanner().plan(prompt)
     if gemini is not None:
         try:
-            return await gemini.plan(prompt)
+            return await asyncio.wait_for(gemini.plan(prompt), timeout=timeout)
         except CapExceeded:
             log.warning("daily Gemini cap reached; using the mock planner")
+        except TimeoutError:
+            log.warning("Gemini timed out; using the mock planner")
+        except ProviderError as e:
+            outage = e.status in (408, 429) or 500 <= e.status < 600
+            if not outage and "high demand" not in str(e).lower():
+                raise
+            log.warning("Gemini unavailable (%s); using the mock planner", e.status)
     return await MockPlanner().plan(prompt)

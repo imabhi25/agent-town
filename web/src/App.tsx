@@ -9,6 +9,7 @@ import { createApi, parseConfig, type PublicConfig } from "./api";
 import { ChaosDemoController, isDemoActive } from "./chaosDemo";
 import { ChaosDemoBanner } from "./ChaosDemoBanner";
 import { CityMap } from "./CityMap";
+import { deriveTown } from "./city3d/townModel";
 import { defaultView, parseViewOverride, prefersReducedMotion, supportsWebGL2, type ViewMode } from "./city3d/webgl";
 import { Connection } from "./connection";
 import { Controller } from "./controller";
@@ -121,6 +122,17 @@ export function App() {
   }, [chaosDemo, store.status, ui.health, ui.mode]);
 
   const demoRunning = isDemoActive(demo.step);
+  const goal = ui.mode !== "live" ? undefined
+    : demoRunning || demo.step === "complete"
+      ? { id: demo.goalId, prompt: "Chaos recovery — pause mid-job, XAUTOCLAIM, approve" }
+      : ui.goal;
+  const model = useMemo(() => deriveTown(store, goal?.id), [store.events, goal?.id]);
+  const snapshotGoal = store.snapshot?.goals.find((g) => g.id === model.goalId);
+  const source = store.events.find((e) =>
+    e.type === "goal.planned" && e.payload.goal_id === model.goalId
+  )?.payload.source ?? snapshotGoal?.plan_source;
+  const failed = model.goalStatus === "failed" || snapshotGoal?.status === "failed";
+  const planning = !!goal && !failed && !model.tasks.length && !source;
   const demoDisabled =
     demoRunning ||
     (ui.mode === "live" && store.status !== "open") ||
@@ -145,7 +157,10 @@ export function App() {
     pause: () => ctl.pause(),
     restart: () => ctl.restart(),
     setSpeed: (s: number) => ctl.setSpeed(s),
-    submitPrompt: (t: string) => ctl.submitPrompt(t),
+    submitPrompt: (t: string) => {
+      if (demo.step === "complete") chaosDemo.reset();
+      return ctl.submitPrompt(t);
+    },
   };
 
   const startDemo = () => {
@@ -228,6 +243,10 @@ export function App() {
       </div>
 
       <CityMap
+        model={model}
+        planning={planning}
+        failed={failed}
+        demoPlanner={ui.mode === "live" && (source === "mock" || source === "fallback")}
         view={view}
         onViewFail={(why) => {
           setViewNotice(why);
@@ -240,19 +259,24 @@ export function App() {
         spotlightApproval={demo.step === "approval"}
         renderLeftPanel={({ overlay, chaosControls, dlqControls }) => (
           <aside className="panel panel-left" aria-label="Controls and event log">
-            <div className="brand-head">
-              <div>
-                <h1>Agent Town</h1>
-                <p className="brand-sub">Distributed Job Engine</p>
+            <header className="brand">
+              <div className="brand-head">
+                <div>
+                  <h1>Agent Town</h1>
+                  <p className="brand-sub">Distributed Job Engine</p>
+                </div>
+                <span className="mode-chip" data-testid="mode">
+                  {ui.mode === "live" ? store.status === "open" ? "Live stream" : "Connecting…" : "Trace replay"}
+                </span>
               </div>
-              <span className="mode-chip" data-testid="mode">
-                {ui.mode === "live"
-                  ? store.status === "open"
-                    ? "Live stream"
-                    : "Connecting…"
-                  : "Trace replay"}
-              </span>
-            </div>
+              <a className="proof" href="https://github.com/imabhi25/agent-town#checked-under-crashes"
+                target="_blank" rel="noreferrer">
+                <span><b>10,000</b> jobs</span>
+                <span><b>759</b> crashes</span>
+                <span><b>0</b> lost</span>
+                <span className="proof-link">TLA+ model checked <strong>GitHub ↗</strong></span>
+              </a>
+            </header>
 
             <div className="tabs" role="tablist" aria-label="Workspace panels">
               <button
@@ -282,17 +306,17 @@ export function App() {
               <div className="tab-body" role="tabpanel" aria-label="Demo">
                 {config?.planner === "gemini" && <PromptBox ui={ui} a={actions} />}
 
-                <div className="goal-card">
+                <div className="goal-card" aria-live="polite">
                   <span className="goal-kicker">
                     {ui.mode === "live" ? "Active Goal" : "Trace Scenario"}
+                    {planning && " · Planning"}
+                    {goal && failed && " · Failed"}
                   </span>
                   <p className="goal-text">
                     {ui.mode === "live"
-                      ? demo.step !== "idle"
-                        ? "Chaos recovery — pause mid-job, XAUTOCLAIM, approve"
-                        : config?.planner === "gemini"
+                      ? goal?.prompt ?? (config?.planner === "gemini"
                           ? "Type any goal above or try an example chip"
-                          : "Ready for a live preset or 1-click Chaos Demo"
+                          : "Ready for a live preset or 1-click Chaos Demo")
                       : currentPreset?.name ?? "Chaos recovery"}
                   </p>
                 </div>

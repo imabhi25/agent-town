@@ -126,7 +126,7 @@ async def enqueue_task(conn: asyncpg.Connection, goal_id: UUID, task_id: UUID) -
     Returns False if the task was no longer waiting to be queued. The unique idempotency key on
     the job is a second guard: a task can never get two jobs.
     """
-    goal = await conn.fetchrow("SELECT prompt FROM goals WHERE id = $1", goal_id)
+    goal = await conn.fetchrow("SELECT prompt, plan_source FROM goals WHERE id = $1", goal_id)
     task = await conn.fetchrow(
         "SELECT id, name, description, depends_on, status FROM tasks WHERE id = $1", task_id
     )
@@ -140,6 +140,9 @@ async def enqueue_task(conn: asyncpg.Connection, goal_id: UUID, task_id: UUID) -
         "task_id": str(task_id),
         "prompt": build_task_prompt(goal["prompt"], task, deps),
     }
+    # Don't send a fallback plan's tasks straight back to the unavailable model.
+    if goal["plan_source"] in ("mock", "fallback"):
+        payload["demo_plan"] = True
     job_id = await conn.fetchval(
         """
         INSERT INTO jobs (task_id, type, payload, idempotency_key)

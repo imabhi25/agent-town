@@ -51,7 +51,7 @@ export interface WorkerView {
 
 export interface TownModel {
   goalId: string | null;
-  goalStatus: "none" | "running" | "succeeded";
+  goalStatus: "none" | "running" | "succeeded" | "failed";
   startedMs: number | null;
   finishedMs: number | null;
   tasks: TaskView[]; // current goal only, creation order
@@ -90,11 +90,13 @@ export function stagesOf(tasks: { id: string; depends_on: string[] }[]): Map<str
   return memo;
 }
 
-export function deriveTown(state: Pick<StoreState, "events">): TownModel {
+export function deriveTown(state: Pick<StoreState, "events">, selected?: string | null): TownModel {
   const events = state.events;
-  // The current goal is the one whose task.created came last.
-  let goalId: string | null = null;
-  for (const e of events) if (e.type === "task.created") goalId = str(e.payload.goal_id);
+  // null means a POST is in flight. Only follow the global feed when no goal was selected.
+  let goalId = selected ?? null;
+  if (selected === undefined) {
+    for (const e of events) if (e.type === "task.created") goalId = str(e.payload.goal_id);
+  }
   if (goalId === null) return deriveWorkersOnly(events);
 
   const tasks = new Map<string, TaskView>();
@@ -140,6 +142,9 @@ export function deriveTown(state: Pick<StoreState, "events">): TownModel {
           goalStatus = "running";
           started = ms(e);
         }
+        break;
+      case "goal.failed":
+        if (inGoal) goalStatus = "failed";
         break;
       case "goal.succeeded":
         if (inGoal) {
