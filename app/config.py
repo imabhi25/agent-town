@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     # Any Gemini API model id. Gemma 4 (26B MoE, ~4B active) is the default: JSON mode with a
     # response schema, no thinking config. GEMINI_MODEL=gemini-2.5-flash switches back.
     gemini_model: str = "gemma-4-26b-a4b-it"
+    # Optional Gemini API model for temporary outages. Shares the key, call cap and deadline.
+    gemini_fallback_model: str = ""
     # Hard daily limit on real Gemini calls (counted in Redis). Over it, the mock planner is used.
     gemini_daily_cap: int = 50
     # Workers are named worker-1..worker-N (replacements continue the numbering), which the chaos,

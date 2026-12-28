@@ -1,0 +1,202 @@
+"""Exercise the optional second Gemini model offline, with real budgets and job routing."""
+
+import asyncio
+import json
+
+import httpx
+import pytest
+from google import genai
+from google.genai import errors, types
+from helpers import CountingMock, _acked, _wait_for
+from test_planner import VALID, FakeClient
+
+from app.budget import DailyCap
+from app.config import settings
+from app.dispatcher import publish_pending
+from app.hub import build_snapshot
+from app.planner import GeminiPlanner, make_plan
+from app.providers.gemini_llm import BackupModel, RoutingProvider
+from app.providers.mock_llm import ProviderError
+from app.worker import WorkerPool, build_worker_pool
+
+BACKUP = BackupModel("gemini-backup", 0.2)
+
+
+def outage(code=503):
+    return errors.APIError(code, {"error": {"message": "private provider response"}})
+
+
+async def test_sdk_rebuilds_the_schema_request_for_the_backup(redis):
+    """Serialize the actual SDK requests on a local transport with no network or real key."""
+    requests = []
+
+    def respond(request):
+        requests.append((request.url.path, json.loads(request.content)))
+        if len(requests) == 1:
+            return httpx.Response(503, json={"error": {"code": 503, "message": "high demand"}})
+        answer = {"role": "model", "parts": [{"text": VALID}]}
+        return httpx.Response(
+            200, json={"candidates": [{"content": answer, "finishReason": "STOP"}]}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as session:
+        options = types.HttpOptions(base_url="http://127.0.0.1:1", httpx_async_client=session)
+        client = genai.Client(api_key="offline", http_options=options)
+        try:
+            planner = GeminiPlanner(
+                client, "gemma-primary", DailyCap(redis, 2), BackupModel("gemini-3.1-flash-lite", 2)
+            )
+            result = await planner.plan("book swap")
+        finally:
+            await client.aio.aclose()
+            client.close()
+    assert result.source == "gemini" and result.used_backup
+    (first_path, first), (second_path, second) = requests
+    assert (
+        first_path.endswith("/gemma-primary:generateContent") and "systemInstruction" not in first
+    )
+    assert (
+        second_path.endswith("/gemini-3.1-flash-lite:generateContent")
+        and second["systemInstruction"]
+    )
+    assert (
+        first["generationConfig"]["responseSchema"] == second["generationConfig"]["responseSchema"]
+    )
+
+
+async def test_backup_plan_survives_worker_restart_and_approval(client, pool, redis, caplog):
+    fake = FakeClient(outage(), VALID, "research", "draft", "review")
+    cap = DailyCap(redis, 5)
+    planner = GeminiPlanner(fake, "gemma-primary", cap, BACKUP)
+    provider = RoutingProvider(CountingMock(), fake, "gemma-primary", cap, BACKUP)
+    goal_id = (await client.post("/goals", json={"prompt": "book swap"})).json()["id"]
+
+    async def run_next_job():
+        # Start a new pool each time so no worker can remember a model choice in memory.
+        workers = WorkerPool(pool, redis, provider, size=1, block_ms=50, planner=planner)
+        await workers.start()
+        try:
+            job_id = await pool.fetchval("SELECT job_id FROM outbox WHERE published_at IS NULL")
+            assert await publish_pending(pool, redis) == 1
+            await _wait_for(
+                lambda: pool.fetchval("SELECT status = 'succeeded' FROM jobs WHERE id=$1", job_id)
+            )
+            await _wait_for(lambda: _acked(redis))
+        finally:
+            await workers.stop()
+
+    await run_next_job()
+    assert [call["model"] for call in fake.calls] == ["gemma-primary", BACKUP.model]
+    assert fake.calls[0]["config"].system_instruction is None
+    assert fake.calls[1]["config"].system_instruction
+    snapshot = await build_snapshot(pool, redis)
+    event = json.loads(await pool.fetchval("SELECT payload FROM events WHERE type='goal.planned'"))
+    assert snapshot["goals"][0]["used_backup"] is event["used_backup"] is True
+    assert "private provider response" not in caplog.text
+    await run_next_job()
+    await run_next_job()
+    goal = (await client.get(f"/goals/{goal_id}")).json()
+    pending = [t["id"] for t in goal["tasks"] if t["status"] == "awaiting_approval"]
+    assert len(pending) == 1
+    assert (await client.post(f"/tasks/{pending[0]}/approve")).status_code == 200
+    await run_next_job()
+    goal = (await client.get(f"/goals/{goal_id}")).json()
+    assert goal["status"] == "succeeded"
+    assert goal["plan_source"] == "gemini" and goal["used_backup"]
+    assert goal["fallback_reason"] is None
+    outputs = [t["output"] for t in goal["result"]["tasks"]]
+    assert [o["text"] for o in outputs] == ["research", "draft", "review"]
+    assert all(o["source"] == "gemini" and o["used_backup"] for o in outputs)
+    assert [c["model"] for c in fake.calls] == ["gemma-primary"] + [BACKUP.model] * 4
+
+
+@pytest.mark.parametrize("code", [400, 401, 403, 404, 429])
+async def test_never_switch_on_credentials_input_or_rate_limits(redis, code):
+    fake = FakeClient(outage(code), outage(code))
+    cap = DailyCap(redis, 10)
+    planner = GeminiPlanner(fake, "primary", cap, BACKUP)
+    provider = RoutingProvider(CountingMock(), fake, "primary", cap, BACKUP)
+    with pytest.raises(ProviderError) as error:
+        await planner.plan("goal")
+    assert error.value.status == code
+    with pytest.raises(ProviderError) as error:
+        await provider.complete("task", real=True)
+    assert error.value.status == code
+    assert [c["model"] for c in fake.calls] == ["primary", "primary"]
+
+
+@pytest.mark.parametrize("planning", [True, False])
+async def test_backup_requires_its_own_budget_reservation(redis, planning):
+    fake = FakeClient(outage(), VALID)
+    cap = DailyCap(redis, 1)
+    if planning:
+        result = await make_plan("goal", GeminiPlanner(fake, "primary", cap, BACKUP))
+        assert result.source == "mock" and result.fallback_reason == "daily_cap"
+    else:
+        provider = RoutingProvider(CountingMock(), fake, "primary", cap, BACKUP)
+        answer = await provider.complete("p", real=True)
+        assert answer["source"] == "mock" and answer["fallback_reason"] == "daily_cap"
+    assert len(fake.calls) == 1
+
+
+async def test_second_outage_stops_after_two_calls_and_does_not_change_future_goals(redis):
+    fake = FakeClient(outage(), outage(), VALID)
+    planner = GeminiPlanner(fake, "primary", DailyCap(redis, 3), BACKUP)
+    result = await make_plan("first", planner)
+    assert result.source == "mock" and result.fallback_reason == "unavailable"
+    following = await make_plan("second", planner)
+    assert following.source == "gemini" and not following.used_backup
+    assert [c["model"] for c in fake.calls] == ["primary", BACKUP.model, "primary"]
+
+
+async def test_a_task_can_switch_independently_and_demo_work_never_calls_a_model(redis):
+    fake = FakeClient(outage(), "one", "two")
+    cap = DailyCap(redis, 3)
+    provider = RoutingProvider(CountingMock(), fake, "primary", cap, BACKUP)
+    for kwargs in (
+        {"real": False},
+        {"real": True, "latency": 0},
+        {"real": True, "mode": "success"},
+    ):
+        result = await provider.complete("demo", prefer_backup=True, **kwargs)
+        assert result["source"] == "mock"
+    assert not fake.calls
+    answer = await provider.complete("first", real=True)
+    assert answer["used_backup"] and answer["text"] == "one"
+    following = await provider.complete("second", real=True)
+    assert not following["used_backup"] and following["text"] == "two"
+    assert [c["model"] for c in fake.calls] == ["primary", BACKUP.model, "primary"]
+
+
+async def test_slow_primary_reserves_time_for_the_backup(redis):
+    fake = FakeClient(VALID, "answer")
+    generate = fake.aio.models.generate_content
+
+    async def hang_on_primary(**kwargs):
+        if kwargs["model"] == "primary":
+            await asyncio.sleep(10)
+        return await generate(**kwargs)
+
+    fake.aio.models.generate_content = hang_on_primary
+    cap = DailyCap(redis, 4)
+    backup = BackupModel("secondary", 0.02)
+    planner = GeminiPlanner(fake, "primary", cap, backup)
+    result = await make_plan("goal", planner, timeout=1)
+    assert result.source == "gemini" and result.used_backup
+    provider = RoutingProvider(CountingMock(), fake, "primary", cap, backup)
+    answer = await asyncio.wait_for(provider.complete("task", real=True), timeout=1)
+    assert answer == {"text": "answer", "source": "gemini", "used_backup": True}
+
+
+@pytest.mark.parametrize("name", ["", "  ", "primary", "models/primary", "secondary"])
+async def test_backup_is_optional_and_must_be_distinct(monkeypatch, name, pool, redis):
+    fake = FakeClient()
+    monkeypatch.setattr("google.genai.Client", lambda **kwargs: fake)
+    monkeypatch.setattr(settings, "gemini_api_key", "offline")
+    monkeypatch.setattr(settings, "gemini_model", "primary")
+    monkeypatch.setattr(settings, "gemini_fallback_model", name)
+    workers = build_worker_pool(pool, redis)
+    expected = (
+        BackupModel("secondary", settings.provider_timeout / 2) if name == "secondary" else None
+    )
+    assert workers.provider.backup == workers.extras.planner.backup == expected

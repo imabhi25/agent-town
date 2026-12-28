@@ -49,6 +49,7 @@ async def test_no_key_plan_is_stored_with_mock_source(client, pool, redis):
     goal = (await client.get(f"/goals/{goal_id}")).json()
     # After planning the goal starts: root tasks are queued (no dispatcher runs in this test).
     assert goal["status"] == "running" and goal["plan_source"] == "mock"
+    assert goal["fallback_reason"] == "not_configured"
     assert [t["key"] for t in goal["tasks"]] == ["t1", "t2", "t3", "t4"]
     by_key = {t["key"]: t for t in goal["tasks"]}
     # Planner ids were translated to real task UUIDs.
@@ -67,11 +68,18 @@ async def test_valid_gemini_plan_is_stored(client, pool, redis):
     goal_id = await _plan_goal(client, pool, redis, planner=gemini)
     goal = (await client.get(f"/goals/{goal_id}")).json()
     assert goal["plan_source"] == "gemini" and len(goal["tasks"]) == 3
+    assert goal["fallback_reason"] is None
     await redis.delete("gemini:calls:2026-02-01")
 
 
-@pytest.mark.parametrize("failure", [429, 503, 599, "timeout"])
-async def test_gemini_outage_runs_demo_plan_without_retry_or_dlq(client, pool, redis, failure):
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (408, "timeout"), (429, "rate_limited"), (503, "unavailable"),
+        (599, "unavailable"), ("timeout", "timeout"), ("busy", "high_demand"),
+    ],
+)
+async def test_gemini_outage_runs_demo_plan_without_retry_or_dlq(client, pool, redis, failure, reason):
     fake = FakeClient()
     if failure == "timeout":
 
@@ -81,12 +89,16 @@ async def test_gemini_outage_runs_demo_plan_without_retry_or_dlq(client, pool, r
 
         fake.aio.models.generate_content = hang
     else:
-        fake.replies.append(errors.APIError(failure, {"error": {"message": "Unavailable"}}))
+        message = "High demand" if failure == "busy" else "Unavailable"
+        fake.replies.append(errors.APIError(
+            503 if failure == "busy" else failure, {"error": {"message": f"{message}: private data"}}
+        ))
 
     cap = DailyCap(redis, 50)
     planner = GeminiPlanner(fake, "m", cap)
     provider = RoutingProvider(CountingMock(), fake, "m", cap)
-    await client.post("/goals", json={"prompt": "launch a newsletter"})
+    response = await client.post("/goals", json={"prompt": "launch a newsletter"})
+    goal_id = response.json()["id"]
     await publish_pending(pool, redis)
     workers = WorkerPool(
         pool, redis, provider, size=1, block_ms=50, planner=planner, provider_timeout=0.25
@@ -95,6 +107,12 @@ async def test_gemini_outage_runs_demo_plan_without_retry_or_dlq(client, pool, r
     try:
         await _wait_for(lambda: pool.fetchval("SELECT status <> 'planning' FROM goals"))
         assert await pool.fetchval("SELECT plan_source FROM goals") == "mock"
+        goal = (await client.get(f"/goals/{goal_id}")).json()
+        snapshot = await build_snapshot(pool, redis)
+        event = json.loads(await pool.fetchval("SELECT payload FROM events WHERE type='goal.planned'"))
+        for record in [goal, snapshot["goals"][0], event]:
+            assert record["fallback_reason"] == reason
+            assert "private data" not in json.dumps(record)
         assert await pool.fetchval("SELECT count(*) FROM tasks") == 4
         assert await publish_pending(pool, redis) == 1
         await _wait_for(
@@ -130,6 +148,7 @@ async def test_invalid_gemini_output_stores_the_fallback_plan(client, pool, redi
     goal_id = await _plan_goal(client, pool, redis, planner=gemini)
     goal = (await client.get(f"/goals/{goal_id}")).json()
     assert goal["plan_source"] == "fallback" and len(goal["tasks"]) == 3
+    assert goal["fallback_reason"] == "invalid_plan"
     assert len(client_double.calls) == 2
     await redis.delete("gemini:calls:2026-02-02")
 

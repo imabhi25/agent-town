@@ -328,10 +328,21 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   color: var(--violet);
 }
 .goal-text { margin: 2px 0 0; font-size: 0.82rem; font-weight: 600; line-height: 1.35; }
+.plan-note { margin: 6px 0 0; color: #475569; font-size: 0.76rem; line-height: 1.4; }
 .task-results { margin-top: 8px; font-size: 0.78rem; line-height: 1.45; }
 .task-results summary { cursor: pointer; font-weight: 700; color: var(--violet); }
 .task-results > div { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
 .task-results p { margin: 3px 0; white-space: pre-wrap; }
+.result-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.result-source {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  color: var(--violet-hover);
+  background: var(--violet-soft);
+}
+.result-source.real { color: #166534; background: var(--green-soft); }
 
 .subhead { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; }
 .chip-row { display: flex; flex-wrap: wrap; gap: 5px; }

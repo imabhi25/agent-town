@@ -368,11 +368,15 @@ async def test_routing_provider_uses_gemini_only_for_real_requests_under_the_cap
     client = FakeGemini()
     cap = DailyCap(redis, limit=2, today=lambda: "2026-03-01")
     provider = RoutingProvider(MockLLM(min_latency=0, max_latency=0), client, "m", cap)
-    answers = [(await provider.complete("p", real=True))["text"] for _ in range(3)]
-    assert answers[:2] == ["real answer", "real answer"]
-    assert answers[2].startswith("[mock]")  # over the cap -> mock
+    answers = [await provider.complete("p", real=True) for _ in range(3)]
+    assert answers[:2] == [{"text": "real answer", "source": "gemini", "used_backup": False}] * 2
+    assert answers[2]["text"].startswith("[mock]")  # over the cap -> mock
+    assert answers[2]["source"] == "mock"
+    assert answers[2]["fallback_reason"] == "daily_cap"
     assert client.calls == 2
-    assert (await provider.complete("p"))["text"].startswith("[mock]")  # not a real request
+    offline = await provider.complete("p")
+    assert offline["text"].startswith("[mock]") and offline["source"] == "mock"
+    assert "fallback_reason" not in offline
     assert client.calls == 2  # mock jobs and chaos never spend the quota
 
 

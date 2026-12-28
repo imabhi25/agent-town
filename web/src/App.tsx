@@ -15,7 +15,7 @@ import { Connection } from "./connection";
 import { Controller } from "./controller";
 import { LivePresets, ModeBar, PresetPicker, PromptBox, StatusPill } from "./controls";
 import { formatEventFeed } from "./eventFeed";
-import { GoalResults } from "./GoalResults";
+import { GoalResults, planSummary } from "./GoalResults";
 import { HealthMonitor } from "./health";
 import { Replayer } from "./replay";
 import { TownStore } from "./townStore";
@@ -160,9 +160,13 @@ export function App() {
     ? { id: lastGoalId, prompt: remembered.prompt } : undefined);
   const model = useMemo(() => deriveTown(store, goal?.id), [store.events, store.snapshot, goal?.id]);
   const snapshotGoal = store.snapshot?.goals.find((g) => g.id === model.goalId);
-  const source = store.events.find((e) =>
+  const plan = store.events.find((e) =>
     e.type === "goal.planned" && e.payload.goal_id === model.goalId
-  )?.payload.source ?? snapshotGoal?.plan_source;
+  )?.payload;
+  const source = plan?.source ?? snapshotGoal?.plan_source;
+  const planNote = ui.mode === "live"
+    ? planSummary(source, plan?.fallback_reason ?? snapshotGoal?.fallback_reason,
+      plan?.used_backup ?? snapshotGoal?.used_backup) : "";
   const failed = model.goalStatus === "failed";
   const planning = (!!goal || !!model.goalId) && !failed && !model.tasks.length && !source;
   const demoDisabled =
@@ -369,6 +373,7 @@ export function App() {
                         : "Ready for a live preset or 1-click Chaos Demo")
                     : currentPreset?.name ?? "Chaos recovery"}
                 </p>
+                {planNote && <p className="plan-note">{planNote}</p>}
                 {goal?.id && model.goalStatus === "succeeded" && (
                   <GoalResults key={goal.id} id={goal.id}
                     load={(id) => getJson(`${API_URL}/goals/${encodeURIComponent(id)}`, 15_000)} />

@@ -34,6 +34,8 @@ Set these on **Render** (dashboard, or `render.yaml` + Blueprint). Secrets are `
 | `CORS_ORIGINS` | `https://YOUR-SITE.vercel.app` (no trailing slash) | no | Allowed browser origins for the API and WebSocket. The demo has no user authentication. |
 | `GEMINI_API_KEY` | leave empty with `PLANNER=fixed` | **yes** | Not needed (and ignored) when `PLANNER=fixed`. With `PLANNER=gemini`: empty = mock planner only. Server-side only, never in the web app |
 | `GEMINI_DAILY_CAP` | `50` | no | Hard daily cap on real Gemini calls; over it, the mock planner runs |
+| `GEMINI_MODEL` | `gemma-4-26b-a4b-it` | no | Primary model for planning and tasks. |
+| `GEMINI_FALLBACK_MODEL` | empty | no | Optional second model on the same Gemini API project. |
 | `LIVE_GOALS_DAILY_CAP` | `30` | no | Live goals per UTC day across everyone; over it the API answers 429 |
 
 On **Vercel** (Project Settings, Environment Variables, build time):
@@ -82,6 +84,38 @@ The live lease is 45 seconds and workers check for expired claims every 30 secon
 All visitors share the goal list, task outputs, approvals and worker controls. Keep this deployment
 for demonstrations using sample data. The browser stores the most recent submitted goal ID in
 session storage so a reload can select it again while it remains in the snapshot.
+
+### Verify Gemini
+
+Submit a short fictional goal in **Live** mode. A preset always uses demo workers.
+Look for **Gemini planned this goal** and open **Task results** after approval. A successful
+end-to-end Gemini run has a **Gemini** label on every output.
+
+In `GET /goals/{id}`, check `plan_source` and each `result.tasks[].output.source` separately.
+The planner and workers share the daily cap. The goal, the live `goal.planned` event and
+the reconnect snapshot include a `fallback_reason` when the planner uses a demo plan.
+Older goals can lack this information. The service never sends the raw provider message.
+
+To handle temporary outages, set `GEMINI_FALLBACK_MODEL` on the API service to a distinct
+model available to the project, such as `gemini-3.1-flash-lite`. This optional variable is
+managed on the service, outside the Blueprint. Leave it empty to disable failover. Deploy
+after changing it. Check [Google's pricing](https://ai.google.dev/gemini-api/docs/pricing)
+before enabling a model on a paid project.
+
+The first model gets half the worker timeout when a backup is available. A timeout,
+HTTP 408 or 5xx can switch to the backup within the original deadline. Every call needs
+its own daily budget reservation. The planner has at most two attempts total. HTTP 429
+and authentication errors never trigger a switch. Tasks follow a successful backup plan
+directly, even after an approval or restart. Look for `used_backup: true` on the goal or
+on each task output to identify which calls used the backup.
+
+| Reason | What to check |
+|---|---|
+| `not_configured`, `disabled` | Check the worker's server-side `GEMINI_API_KEY` and `PLANNER`. |
+| `daily_cap` | Agent Town resets its budget at midnight UTC. This can also appear on an individual task output. |
+| `rate_limited` | Check the Google project's quota and rate limits. |
+| `timeout`, `high_demand`, `unavailable` | Check service logs and model availability before submitting another goal. |
+| `invalid_plan` | The planner could not validate a task graph from the response. |
 
 ## What the free tiers do to the demo
 - **Render free** spins the service down after about 15 minutes without traffic and takes from

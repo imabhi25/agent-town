@@ -6,7 +6,17 @@ from uuid import UUID, uuid4
 import asyncpg
 
 from app.events import add_event
-from app.planner import PlanModel
+from app.planner import FallbackReason, PlanModel
+
+# An indexed lookup of the winning planner output. Keep the API, snapshot and task
+# routing in sync, including older jobs that predate the optional provider fields.
+GOALS_WITH_PLAN = """
+    SELECT g.*, o.output->>'fallback_reason' AS fallback_reason,
+           o.output->>'used_backup' = 'true' AS used_backup
+    FROM goals g
+    LEFT JOIN jobs p ON p.idempotency_key = 'planner:' || g.id::text
+    LEFT JOIN job_outputs o ON o.job_id = p.id
+"""
 
 
 def planner_idempotency_key(goal_id: UUID) -> str:
@@ -31,7 +41,15 @@ async def create_goal(conn: asyncpg.Connection, prompt: str, preset: str | None 
     return goal_id
 
 
-async def store_plan(conn: asyncpg.Connection, goal_id: UUID, plan: PlanModel, source: str) -> bool:
+async def store_plan(
+    conn: asyncpg.Connection,
+    goal_id: UUID,
+    plan: PlanModel,
+    source: str,
+    *,
+    fallback_reason: FallbackReason | None = None,
+    used_backup: bool = False,
+) -> bool:
     """Store the tasks of a validated plan. Runs inside the planner job's completion transaction.
 
     Idempotent: only a goal still in 'planning' is planned, so a redelivered planner job (which
@@ -54,7 +72,13 @@ async def store_plan(conn: asyncpg.Connection, goal_id: UUID, plan: PlanModel, s
     await add_event(
         conn,
         "goal.planned",
-        {"goal_id": str(goal_id), "source": source, "task_count": len(plan.tasks)},
+        {
+            "goal_id": str(goal_id),
+            "source": source,
+            "fallback_reason": fallback_reason,
+            "used_backup": used_backup,
+            "task_count": len(plan.tasks),
+        },
     )
     for t in plan.tasks:
         depends_on = [ids[d] for d in t.depends_on]
@@ -126,7 +150,10 @@ async def enqueue_task(conn: asyncpg.Connection, goal_id: UUID, task_id: UUID) -
     Returns False if the task was no longer waiting to be queued. The unique idempotency key on
     the job is a second guard: a task can never get two jobs.
     """
-    goal = await conn.fetchrow("SELECT prompt, plan_source FROM goals WHERE id = $1", goal_id)
+    goal = await conn.fetchrow(
+        f"SELECT prompt, plan_source, used_backup FROM ({GOALS_WITH_PLAN}) g WHERE id = $1",
+        goal_id,
+    )
     task = await conn.fetchrow(
         "SELECT id, name, description, depends_on, status FROM tasks WHERE id = $1", task_id
     )
@@ -143,6 +170,8 @@ async def enqueue_task(conn: asyncpg.Connection, goal_id: UUID, task_id: UUID) -
     # Presets and fallback plans are wholly offline, even on a Gemini deployment.
     if goal["plan_source"] in ("fixed", "mock", "fallback"):
         payload["demo_plan"] = True
+    elif goal["used_backup"]:
+        payload["prefer_backup"] = True
     job_id = await conn.fetchval(
         """
         INSERT INTO jobs (task_id, type, payload, idempotency_key)

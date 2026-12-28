@@ -212,6 +212,7 @@ async def test_retry_counts_against_the_cap(redis):
     client = FakeClient("bad json", VALID)
     result = await make_plan("goal", GeminiPlanner(client, "m", cap))
     assert result.source == "mock" and len(client.calls) == 1  # no budget left for the retry
+    assert result.fallback_reason == "daily_cap"
 
 
 async def test_cap_resets_on_a_new_day(redis):

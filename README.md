@@ -61,9 +61,13 @@ flowchart LR
   H -- /ws --> U
 ```
 Live presets use a fixed task graph and mock workers on either planner setting. With
-`PLANNER=gemini`, free text goes through a schema-validated planner. It retries an invalid
-response once, then uses a fallback graph. Missing credentials, exhausted quota and temporary
-planner outages use the mock planner. Each task waits for its dependencies and any required approval.
+`PLANNER=gemini`, free text goes through a schema-validated planner with two attempts.
+It can use the second attempt to repair an invalid response or switch to an optional backup
+model during an outage. Both models share the same daily cap. The demo continues offline
+when credentials, budget or service availability prevent planning.
+Each task waits for its dependencies and any required approval.
+The live goal card explains why a demo plan ran. Open **Task results** to see which outputs
+came from Gemini and which came from the demo, even if the daily cap was reached mid-goal.
 
 > **Architecture & Design Trade-offs:** See [**DECISIONS.md**](DECISIONS.md) for the full engineering log behind the transactional outbox, Redis sorted-set retries, heartbeat/`XAUTOCLAIM` + fencing-token lease invariants, rate-limit protection, and bugs caught by testing and TLA+ model checking.
 
@@ -209,6 +213,7 @@ The backend reads these environment variables (`.env.example` has them all; host
 | `PLANNER` | `fixed` | `fixed` offers live presets without a key. `gemini` also accepts free text and uses the mock planner when no key is set. |
 | `DATABASE_URL`, `REDIS_URL` | local compose | Postgres and Redis |
 | `GEMINI_API_KEY`, `GEMINI_DAILY_CAP` | empty, `50` | Only used when `PLANNER=gemini`; server-side only |
+| `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | `gemma-4-26b-a4b-it`, empty | Primary and optional backup models on the same Gemini API project. [Deployment guide](docs/DEPLOY.md#verify-gemini) |
 | `LIVE_DEMO`, `CORS_ORIGINS`, `LIVE_GOALS_DAILY_CAP` | off | The public-demo profile and its limits |
 
 ## Run it

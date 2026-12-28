@@ -110,7 +110,7 @@ class MockLLM:
             await asyncio.sleep(3600)  # cancelled by the caller's asyncio.wait_for
         if mode is FailureMode.TIMEOUT:
             raise TimeoutError("mock provider timed out")
-        result = {"text": f"[mock] result for: {prompt[:60]}"}
+        result = {"text": f"[mock] result for: {prompt[:60]}", "source": "mock"}
         if self.tool is not None and fence is not None:
             try:
                 return self.tool.call(fence.headers(), result)

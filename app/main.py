@@ -298,7 +298,7 @@ async def _decide(request: Request, task_id: UUID, action, result: str):
 async def get_goal(goal_id: UUID, request: Request):
     pool: asyncpg.Pool = request.app.state.pool
     goal = await pool.fetchrow(
-        "SELECT id, prompt, status, plan_source, result, error FROM goals WHERE id = $1", goal_id
+        f"SELECT * FROM ({goals.GOALS_WITH_PLAN}) g WHERE id = $1", goal_id
     )
     if goal is None:
         raise HTTPException(status_code=404, detail="goal not found")
@@ -314,6 +314,8 @@ async def get_goal(goal_id: UUID, request: Request):
         "prompt": goal["prompt"],
         "status": goal["status"],
         "plan_source": goal["plan_source"],
+        "fallback_reason": goal["fallback_reason"],
+        "used_backup": goal["used_backup"],
         "result": json.loads(goal["result"]) if goal["result"] else None,
         "error": goal["error"],
         "tasks": [
