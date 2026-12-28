@@ -185,6 +185,9 @@ test.describe("backend wakes up", () => {
     await expect(page.getByTestId("notice")).toContainText("Daily live-goal cap reached.");
     await expect(page.getByTestId("notice")).toContainText("Pick a preset");
     await expect(page.getByRole("textbox")).toHaveValue("Plan a weekend in Lisbon");
+    await page.getByRole("tab", { name: /Chaos & DLQ/ }).click();
+    await page.getByRole("tab", { name: "Demo" }).click();
+    await expect(page.getByRole("textbox")).toHaveValue("Plan a weekend in Lisbon");
     await page.getByRole("button", { name: "Dismiss notice" }).click();
     await expect(page.getByTestId("notice")).toHaveCount(0);
     await expect(page.locator(".goal-card")).not.toContainText("Planning");

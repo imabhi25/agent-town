@@ -15,6 +15,7 @@ import { Connection } from "./connection";
 import { Controller } from "./controller";
 import { LivePresets, ModeBar, PresetPicker, PromptBox, StatusPill } from "./controls";
 import { formatEventFeed } from "./eventFeed";
+import { GoalResults } from "./GoalResults";
 import { HealthMonitor } from "./health";
 import { Replayer } from "./replay";
 import { TownStore } from "./townStore";
@@ -22,6 +23,7 @@ import type { PresetInfo, Trace } from "./types";
 import "./styles.css";
 
 const API_URL = ((import.meta.env.VITE_API_URL as string | undefined) || "http://localhost:8000").replace(/\/+$/, "");
+const GOAL_KEY = `agent-town.goal:${API_URL}`;
 const timers = {
   setTimer: (fn: () => void, ms: number) => setTimeout(fn, ms),
   clearTimer: (t: unknown) => clearTimeout(t as number),
@@ -139,10 +141,23 @@ export function App() {
 
   const demoRunning = isDemoActive(demo.step);
   const inputUi = { ...ui, liveOffReason: off || (demoRunning ? "Finish or cancel the guided demo first." : "") };
-  const goal = ui.mode !== "live" ? undefined
-    : demoRunning || demo.step === "complete"
+  const submitted = ui.mode !== "live" ? undefined
+    : demoRunning || demo.goalId
       ? { id: demo.goalId, prompt: "Chaos recovery — pause mid-job, XAUTOCLAIM, approve" }
       : ui.goal;
+  // The event stream is shared. Remember only this tab's last accepted ID, never the prompt.
+  const [lastGoalId, setLastGoalId] = useState(() => {
+    try { return sessionStorage.getItem(GOAL_KEY); } catch { return null; }
+  });
+  useEffect(() => {
+    if (!submitted?.id) return;
+    setLastGoalId(submitted.id);
+    try { sessionStorage.setItem(GOAL_KEY, submitted.id); } catch { /* storage can be disabled */ }
+  }, [submitted?.id]);
+  const remembered = ui.mode === "live" && lastGoalId
+    ? store.snapshot?.goals.find((g) => g.id === lastGoalId) : null;
+  const goal = submitted ?? (remembered && typeof remembered.prompt === "string"
+    ? { id: lastGoalId, prompt: remembered.prompt } : undefined);
   const model = useMemo(() => deriveTown(store, goal?.id), [store.events, store.snapshot, goal?.id]);
   const snapshotGoal = store.snapshot?.goals.find((g) => g.id === model.goalId);
   const source = store.events.find((e) =>
@@ -167,9 +182,9 @@ export function App() {
         : "Submit a goal, kill a worker mid-job, watch XAUTOCLAIM recovery, and approve to finish.");
 
   const actions = {
-    selectPreset: (id: string) => { chaosDemo.reset(); void ctl.selectPreset(id); },
+    selectPreset: (id: string) => { pendingLiveDemo.current = false; chaosDemo.reset(); void ctl.selectPreset(id); },
     goLive: () => { if (ui.mode !== "live") chaosDemo.reset(); ctl.goLive(); },
-    goRecorded: () => { chaosDemo.reset(); void ctl.goRecorded(); },
+    goRecorded: () => { pendingLiveDemo.current = false; chaosDemo.reset(); void ctl.goRecorded(); },
     play: () => ctl.play(),
     pause: () => ctl.pause(),
     restart: () => ctl.restart(),
@@ -331,52 +346,57 @@ export function App() {
               </button>
             </div>
 
-            {leftTab === "demo" ? (
-              <div className="tab-body" role="tabpanel" aria-label="Demo">
-                {configError && ui.mode === "live" && <p role="status" className="muted">Retrying live settings…</p>}
-                {config?.planner === "gemini" && <PromptBox ui={inputUi} a={actions} />}
-                {ui.mode === "live" && config?.planner === "fixed" && (
-                  <LivePresets ui={inputUi} a={actions} presets={config.presets.length ? config.presets : ui.presets} />
+            <div className="tab-body" role="tabpanel" aria-label="Demo" hidden={leftTab !== "demo"}>
+              {configError && ui.mode === "live" && <p role="status" className="muted">Retrying live settings…</p>}
+              {config?.planner === "gemini" && <PromptBox ui={inputUi} a={actions} />}
+              {ui.mode === "live" && config?.planner === "fixed" && (
+                <LivePresets ui={inputUi} a={actions} presets={config.presets.length ? config.presets : ui.presets} />
+              )}
+
+              <div className="goal-card" aria-live="polite">
+                <span className="goal-kicker">
+                  {ui.mode !== "live" ? "Trace Scenario" : !goal && model.goalId ? "Shared Goal" : "Active Goal"}
+                  {planning && " · Planning"}
+                  {failed && " · Failed"}
+                  {model.goalStatus === "succeeded" && " · Complete"}
+                </span>
+                <p className="goal-text">
+                  {ui.mode === "live"
+                    ? goal?.prompt ?? (typeof snapshotGoal?.prompt === "string" ? snapshotGoal.prompt
+                      : model.goalId ? `Goal ${model.goalId.slice(0, 8)}`
+                      : config?.planner === "gemini"
+                        ? "Type any goal above or try an example chip"
+                        : "Ready for a live preset or 1-click Chaos Demo")
+                    : currentPreset?.name ?? "Chaos recovery"}
+                </p>
+                {goal?.id && model.goalStatus === "succeeded" && (
+                  <GoalResults key={goal.id} id={goal.id}
+                    load={(id) => getJson(`${API_URL}/goals/${encodeURIComponent(id)}`, 15_000)} />
                 )}
-
-                <div className="goal-card" aria-live="polite">
-                  <span className="goal-kicker">
-                    {ui.mode === "live" ? "Active Goal" : "Trace Scenario"}
-                    {planning && " · Planning"}
-                    {failed && " · Failed"}
-                    {model.goalStatus === "succeeded" && " · Complete"}
-                  </span>
-                  <p className="goal-text">
-                    {ui.mode === "live"
-                      ? goal?.prompt ?? (typeof snapshotGoal?.prompt === "string" ? snapshotGoal.prompt : config?.planner === "gemini"
-                          ? "Type any goal above or try an example chip"
-                          : "Ready for a live preset or 1-click Chaos Demo")
-                      : currentPreset?.name ?? "Chaos recovery"}
-                  </p>
-                </div>
-
-                <PresetPicker ui={ui} a={actions} />
-
-                <section className="event-stream-wrap" aria-labelledby="stream-h">
-                  <div className="subhead">
-                    <h3 id="stream-h">{ui.mode === "live" ? "Live" : "Recorded"} Event Stream</h3>
-                    <span className="muted mono">{feed.length}</span>
-                  </div>
-                  {feed.length === 0 ? (
-                    <p className="muted">Waiting for engine events…</p>
-                  ) : (
-                    <ul className="event-stream" data-testid="event-stream">
-                      {feed.map((item) => (
-                        <li key={item.id} className={`ev ${item.tone}`}>
-                          <span className={`ev-tag ${item.tone}`}>{item.tag}</span>
-                          <span className="ev-text">{item.text}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
               </div>
-            ) : (
+
+              <PresetPicker ui={ui} a={actions} />
+
+              <section className="event-stream-wrap" aria-labelledby="stream-h">
+                <div className="subhead">
+                  <h3 id="stream-h">{ui.mode === "live" ? "Live" : "Recorded"} Event Stream</h3>
+                  <span className="muted mono">{feed.length}</span>
+                </div>
+                {feed.length === 0 ? (
+                  <p className="muted">Waiting for engine events…</p>
+                ) : (
+                  <ul className="event-stream" data-testid="event-stream">
+                    {feed.map((item) => (
+                      <li key={item.id} className={`ev ${item.tone}`}>
+                        <span className={`ev-tag ${item.tone}`}>{item.tag}</span>
+                        <span className="ev-text">{item.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+            {leftTab === "chaos" && (
               <div className="tab-body" role="tabpanel" aria-label="Chaos & DLQ">
                 {chaosControls}
                 {dlqControls}

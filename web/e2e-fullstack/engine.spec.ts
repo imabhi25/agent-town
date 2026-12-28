@@ -59,13 +59,25 @@ test("a typed goal is planned, runs on the workers, waits for approval, and fini
   // the planner job and the first tasks run: workers turn busy on the map
   await expect(summary(page)).toContainText(/[1-9] busy/);
   await expect(page.getByRole("region", { name: "Approvals needed" })).toBeVisible({ timeout: 45_000 });
+  // Another visitor submits while this tab waits for a human decision.
+  const other = await request.post(`${API}/goals`, { data: { preset: "happy-path" } });
+  expect(other.status()).toBe(201);
+  const otherId = (await other.json()).id;
   await page.reload();
   await expect(page.getByTestId("mode")).toHaveText("Live stream");
   await expect(page.locator(".goal-card")).toContainText("Plan a weekend in Lisbon");
   await expect(page.getByTestId("pipeline")).toContainText("needs approval");
-  await approveFromTheMap(page);
+  await page.getByTestId("pipeline").getByRole("button", { name: "Approve" }).click();
 
   await expectGoalSucceeded(request, id);
+  await page.getByText("Task results", { exact: true }).click();
+  await expect(page.locator(".task-results strong")).toHaveCount(4);
+  await expect(page.locator(".task-results")).toContainText("[mock] result for");
+  const otherCard = page.locator(".approvals .card").filter({ hasText: otherId.slice(0, 8) });
+  await expect(otherCard).toBeVisible({ timeout: 45_000 });
+  expect((await goal(request, otherId)).status).toBe("running");
+  await otherCard.getByRole("button", { name: "Approve" }).click();
+  await expect.poll(async () => (await goal(request, otherId)).status, { timeout: 45_000 }).toBe("succeeded");
   await expect(page.getByRole("region", { name: "Approvals needed" })).toHaveCount(0);
   await expect(summary(page)).toContainText("0 queued");
   await expect(summary(page)).toContainText("0 dead");

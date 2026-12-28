@@ -178,21 +178,22 @@ export function PromptBox({ ui, a }: { ui: UiState; a: Actions }) {
         send(text, true);
       }}
     >
-      <label>
-        <span>Custom goal</span>
-        <div className="prompt-row">
-          <input
-            value={text}
-            maxLength={500}
-            disabled={!!off}
-            placeholder="Describe a goal…"
-            onChange={(e) => setText(e.target.value)}
-          />
-          <button className="primary" type="submit" disabled={!!off || !text.trim()}>
-            Plan it
-          </button>
-        </div>
-      </label>
+      <label htmlFor="custom-goal">Custom goal</label>
+      <div className="prompt-row">
+        <input
+          id="custom-goal"
+          aria-describedby="shared-goals"
+          value={text}
+          maxLength={500}
+          disabled={!!off}
+          placeholder="Describe a goal…"
+          onChange={(e) => setText(e.target.value)}
+        />
+        <button className="primary" type="submit" disabled={!!off || !text.trim()}>
+          Plan it
+        </button>
+      </div>
+      <p className="muted" id="shared-goals">Goals are shared. Use sample data.</p>
       <div className="prompt-chips" role="group" aria-label="Example prompts">
         {EXAMPLE_PROMPTS.map((example) => (
           <button

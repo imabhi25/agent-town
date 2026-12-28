@@ -300,6 +300,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 .count-badge.bad { background: #fee2e2; color: #b91c1c; }
 
+.tab-body[hidden] { display: none; }
 .tab-body {
   display: flex;
   flex-direction: column;
@@ -327,6 +328,10 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   color: var(--violet);
 }
 .goal-text { margin: 2px 0 0; font-size: 0.82rem; font-weight: 600; line-height: 1.35; }
+.task-results { margin-top: 8px; font-size: 0.78rem; line-height: 1.45; }
+.task-results summary { cursor: pointer; font-weight: 700; color: var(--violet); }
+.task-results > div { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.task-results p { margin: 3px 0; white-space: pre-wrap; }
 
 .subhead { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; }
 .chip-row { display: flex; flex-wrap: wrap; gap: 5px; }

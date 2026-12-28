@@ -158,6 +158,7 @@ export function ApprovalCards(props: {
         <article className={spotlight === a.taskId ? "card spotlight" : "card"} key={a.taskId}>
           {spotlight === a.taskId && <span className="spotlight-tag">Guided Demo · Click Approve</span>}
           <h3>Approval needed</h3>
+          {a.goalId && <span className="muted mono">Goal {a.goalId.slice(0, 8)}</span>}
           <p>{a.name}</p>
           <div className="row compact">
             <button type="button" className="primary" disabled={!!off} title={off || undefined} onClick={() => run(() => api.approve(a.taskId), notify)}>
