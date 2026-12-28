@@ -17,10 +17,12 @@ const LABEL: Record<BuildingStatus, string> = {
 
 export function formatElapsed(ms: number): string {
   const s = Math.max(0, ms) / 1000;
-  return s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
+  const seconds = Math.round(s);
+  return s < 59.95 ? `${s.toFixed(1)}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 function taskStatusText(t: TaskView): string {
+  if (t.stoppedReason) return t.stoppedReason;
   if (t.status === "running" && t.recovering) return "recovering (XAUTOCLAIM)";
   if (t.status === "retrying") return `retrying (attempt ${t.attempt})`;
   return LABEL[t.status];
@@ -28,16 +30,18 @@ function taskStatusText(t: TaskView): string {
 
 export function PipelinePanel({
   model,
+  demoPlanner = false,
   api,
   notify,
   off = "",
-  spotlightApproval = false,
+  spotlightApproval = null,
 }: {
   model: TownModel;
+  demoPlanner?: boolean;
   api?: Api;
   notify?: (r: ApiResult) => void;
   off?: string;
-  spotlightApproval?: boolean;
+  spotlightApproval?: string | null;
 }) {
   if (model.tasks.length === 0) return null;
   const built = model.tasks.filter((t) => t.status === "succeeded").length;
@@ -54,8 +58,9 @@ export function PipelinePanel({
     <section className="panel blueprint" aria-labelledby="pipe-h" data-testid="pipeline">
       <div className="blueprint-head">
         <h2 id="pipe-h">Blueprint</h2>
+        {demoPlanner && <span className="demo-planner">Demo planner</span>}
         <span className={done ? "blueprint-count done" : "blueprint-count"}>
-          {done ? "Complete" : "Building"}
+          {done ? "Complete" : model.goalStatus === "failed" ? "Failed" : "Building"}
         </span>
       </div>
       {done && (
@@ -99,11 +104,11 @@ export function PipelinePanel({
                         <em className="task-status">{taskStatusText(t)}</em>
                         {needsApproval && api && (
                           <div
-                            className={spotlightApproval ? "inline-approval spotlight" : "inline-approval"}
+                            className={spotlightApproval === t.id ? "inline-approval spotlight" : "inline-approval"}
                             role="region"
                             aria-label="Approvals needed"
                           >
-                            {spotlightApproval && (
+                            {spotlightApproval === t.id && (
                               <span className="spotlight-tag">Guided Demo · Click Approve</span>
                             )}
                             <div className="row compact">

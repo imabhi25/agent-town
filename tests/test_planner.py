@@ -79,6 +79,42 @@ def test_unknown_dependency_rejected():
         PlanModel.model_validate({"tasks": [task("a"), task("b", ["a"]), task("c", ["zzz"])]})
 
 
+async def test_null_characters_in_generated_text_trigger_validation_retry(cap):
+    bad = json.loads(VALID)
+    bad["tasks"][0]["description"] = "bad\x00description"
+    client = FakeClient(json.dumps(bad), VALID)
+    result = await GeminiPlanner(client, "m", cap).plan("goal")
+    assert result.source == "gemini" and len(client.calls) == 2
+
+
+@pytest.mark.parametrize("reply", [OSError("connection lost"), "", "bad\x00output", {"data": 1}])
+async def test_failed_task_transport_or_missing_output_uses_the_retry_budget(cap, reply):
+    from app.providers.gemini_llm import RoutingProvider
+    from app.providers.mock_llm import MockLLM
+    from app.retry import is_retryable
+
+    provider = RoutingProvider(MockLLM(), FakeClient(reply), "m", cap)
+    with pytest.raises(ProviderError) as exc:
+        await provider.complete("goal", real=True)
+    assert is_retryable(exc.value)
+    assert "connection lost" not in str(exc.value)
+
+
+async def test_provider_messages_stay_out_of_public_errors_and_plan_logs(cap, caplog):
+    from app.providers.gemini_llm import RoutingProvider
+    from app.providers.mock_llm import MockLLM
+
+    err = errors.APIError(503, {"error": {"message": "high demand, private context"}})
+    provider = RoutingProvider(MockLLM(), FakeClient(err), "m", cap)
+    with pytest.raises(ProviderError) as exc:
+        await provider.complete("goal", real=True)
+    assert exc.value.status == 503 and "private context" not in str(exc.value)
+    planner = GeminiPlanner(FakeClient(err), "m", cap)
+    assert (await make_plan("goal", planner, "gemini")).source == "mock"
+    await GeminiPlanner(FakeClient("private context", VALID), "m", cap).plan("goal")
+    assert "private context" not in caplog.text
+
+
 def test_cycle_rejected():
     tasks = [task("a"), task("b", ["a", "c"]), task("c", ["b"])]
     with pytest.raises(ValidationError, match="cycle"):

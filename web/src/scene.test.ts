@@ -34,6 +34,31 @@ describe("only events move the scene", () => {
 });
 
 describe("worker lifecycle", () => {
+  it("refreshes 3D overlays when an existing worker starts, retries and finishes", () => {
+    const s = new Scene();
+    feed(s, ev("worker.started", { worker: "w1" }));
+    for (const name of ["job.created", "job.started", "job.retry_scheduled", "job.started", "job.succeeded"]) {
+      const version = s.version;
+      feed(s, ev(name, { worker: "w1", job_id: "j" }));
+      expect(s.version, name).toBeGreaterThan(version);
+    }
+    expect(s.summary()).toMatchObject({ workers: 1, queue: 0, busy: 0, done: 1 });
+  });
+  it("does not count a reconciliation or a takeover as a new job", () => {
+    const s = new Scene();
+    feed(s, ev("job.created"), ev("job.reconciled", { job_id: "j" }));
+    expect(s.queueDepth).toBe(1);
+    feed(s, ev("job.recovered", { job_id: "j" }), ev("job.started", { worker: "w", job_id: "j" }));
+    expect(s.queueDepth).toBe(1);
+  });
+  it("keeps a replacement with the same name while its predecessor fades", () => {
+    const s = new Scene();
+    feed(s, ev("worker.started", { worker: "w" }), ev("worker.killed", { worker: "w" }), ev("worker.started", { worker: "w" }));
+    const replacement = s.worker("w");
+    run(s, 1);
+    expect(s.worker("w")).toBe(replacement);
+    expect(s.summary().workers).toBe(1);
+  });
   it("job.started: worker turns busy and walks to Downstream", () => {
     const s = new Scene();
     feed(s, ev("worker.started", { worker: "w1" }), ev("job.started", { worker: "w1", job_id: "j1" }));
@@ -174,6 +199,30 @@ describe("store reset (a recording restarts)", () => {
 });
 
 describe("snapshots", () => {
+  it("reapplies only uncounted events when a snapshot arrives late", () => {
+    const s = new Scene();
+    const first = { ...ev("job.succeeded"), stream_id: "20-9" };
+    const included = { ...ev("job.succeeded"), stream_id: "20-10" };
+    const later = { ...ev("job.succeeded"), stream_id: "20-11" };
+    feed(s, first, included, later);
+    const snapshot = snap({
+      last_event_id: "20-9", queue: { succeeded: 50 }, reflected_event_ids: [included.id],
+      open_circuits: ["llm"], failure_rate: 0.6,
+    });
+    s.sync(snapshot, [first, included, later]);
+    expect(s.summary()).toMatchObject({ done: 51, circuit: "tripped" });
+    expect(s.failureRate).toBe(0.6);
+    s.sync(null, [], 1);
+    expect(s.summary().circuit).toBe("ok");
+    expect(s.failureRate).toBeNull();
+  });
+  it("clears stale busy state for a worker now idle in a snapshot", () => {
+    const s = new Scene();
+    feed(s, ev("job.started", { worker: "w1", job_id: "j1" }));
+    s.sync(snap({ workers: [{ id: "w1", job_id: null }] }), []);
+    expect(s.summary().busy).toBe(0);
+    expect(s.worker("w1")?.jobId).toBeNull();
+  });
   it("rebase sets counters, workers, dead jobs and pending approvals", () => {
     const s = new Scene();
     s.sync(

@@ -16,6 +16,9 @@ export interface Snapshot {
   queue: Record<string, number>;
   stats: Record<string, unknown>;
   dead_jobs?: { job_id: string; type: string }[];
+  reflected_event_ids?: number[];
+  open_circuits?: string[];
+  failure_rate?: number;
   events: TownEvent[];
   last_event_id: string;
 }

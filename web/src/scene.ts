@@ -6,6 +6,7 @@
 // Written for the render loop: workers live in a fixed pool of objects that is reused, and
 // `apply` / `step` allocate nothing per event except the id strings that arrive with it.
 import type { WorkerStateName } from "./palette";
+import { snapshotIncludes } from "./store";
 import type { Snapshot, TownEvent } from "./types";
 
 export const WORLD_W = 960;
@@ -15,7 +16,7 @@ export const MAX_WORKERS = 32;
 export const CAPTIONS: Record<string, string> = {
   planner: "goal -> tasks",
   queue: "jobs wait here",
-  yard: "click a worker to kill it",
+  yard: "worker pool",
   downstream: "LLM calls",
   done: "finished jobs",
   dlq: "gave up, needs a human",
@@ -99,6 +100,8 @@ export class Scene {
   private byId = new Map<string, SceneWorker>();
   private applied = new Set<number>();
   private lastSnapshot: Snapshot | null = null;
+  private reflected: ((e: TownEvent) => boolean) | null = null;
+  private takeovers = new Set<string>();
   private epoch = 0;
 
   queueDepth = 0;
@@ -128,6 +131,7 @@ export class Scene {
       const e = events[i];
       if (this.applied.has(e.id)) continue;
       this.applied.add(e.id);
+      if (this.reflected?.(e)) continue;
       this.apply(e);
     }
     if (this.applied.size > 4 * events.length + 1000) {
@@ -137,6 +141,8 @@ export class Scene {
 
   private clear(): void {
     this.lastSnapshot = null;
+    this.reflected = null;
+    this.takeovers.clear();
     this.applied = new Set();
     for (const w of this.pool) {
       w.active = false;
@@ -149,13 +155,19 @@ export class Scene {
     this.deadJobs = [];
     this.approvals = [];
     this.openCircuits.clear();
+    this.gate = this.plannerPulse = this.queuePulse = 0;
+    this.failureRate = null;
     this.version++;
   }
 
   /** A snapshot is the truth: reset counters and the worker list. Its events are already counted. */
   private rebase(s: Snapshot): void {
     this.lastSnapshot = s;
-    for (const e of s.events) this.applied.add(e.id);
+    this.applied.clear(); // replay changes newer than a late /state response
+    this.reflected = snapshotIncludes(s);
+    this.takeovers.clear();
+    this.failureRate = s.failure_rate ?? null;
+    this.openCircuits = new Set(s.open_circuits);
     this.queueDepth = s.queue.depth ?? 0;
     this.done = s.queue.succeeded ?? 0;
     this.dead = s.queue.dead ?? 0;
@@ -167,7 +179,13 @@ export class Scene {
     for (const w of s.workers) {
       present.add(w.id);
       const sw = this.ensureWorker(w.id);
-      if (sw && w.job_id) this.startJob(sw, w.job_id);
+      if (!sw) continue;
+      if (w.job_id) this.startJob(sw, w.job_id);
+      else if (sw.jobId) {
+        sw.jobId = null;
+        sw.state = "idle";
+        [sw.tx, sw.ty] = homeOf(sw.slot);
+      }
     }
     for (const sw of this.pool) if (sw.active && sw.dying === 0 && !present.has(sw.id)) this.release(sw);
     this.version++;
@@ -179,19 +197,22 @@ export class Scene {
       case "goal.created":
         this.queueDepth++;
         this.plannerPulse = 1;
+        this.version++;
         break;
       case "goal.planned":
         this.plannerPulse = 1;
         break;
       case "job.created":
       case "task.queued":
-      case "job.reconciled":
         this.queueDepth++;
         this.queuePulse = 1;
+        this.version++;
         break;
       case "chaos.flood":
+      case "load.submitted":
         this.queueDepth += Number(p.count) || 0;
         this.queuePulse = 1;
+        this.version++;
         break;
       case "chaos.config": // someone (maybe another browser) changed the mock failure rate
         if (typeof p.failure_rate === "number") {
@@ -205,21 +226,29 @@ export class Scene {
       case "worker.killed":
         this.kill(str(p.worker));
         break;
+      case "job.recovered":
+        // A takeover changes the owner of a running job. Neither it nor a Redis
+        // reconciliation creates a new queued job.
+        this.takeovers.add(str(p.job_id));
+        break;
       case "job.started": {
         const w = this.ensureWorker(str(p.worker));
-        if (this.queueDepth > 0) this.queueDepth--;
+        if (!this.takeovers.delete(str(p.job_id)) && this.queueDepth > 0) this.queueDepth--;
         if (w) this.startJob(w, str(p.job_id));
+        this.version++;
         break;
       }
       case "job.succeeded": {
         this.done++;
         this.errand(str(p.worker), "success", "done");
+        this.version++;
         break;
       }
       case "job.retry_scheduled":
         this.queueDepth++;
         this.queuePulse = 1;
         this.errand(str(p.worker), "retrying", "queue");
+        this.version++;
         break;
       case "job.dead": {
         this.dead++;
@@ -327,7 +356,7 @@ export class Scene {
   }
 
   private release(w: SceneWorker): void {
-    this.byId.delete(w.id);
+    if (this.byId.get(w.id) === w) this.byId.delete(w.id);
     w.active = false;
     w.dying = 0;
     this.version++;

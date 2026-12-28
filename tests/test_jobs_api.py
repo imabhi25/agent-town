@@ -1,6 +1,30 @@
 import asyncio
 import json
 
+import pytest
+
+
+@pytest.mark.parametrize(
+    ("type_", "payload", "key"),
+    [
+        ("planner", {}, "regular"),
+        ("task", {}, "regular"),
+        ("llm.mock", {}, "task:reserved"),
+        ("llm.mock", {}, "planner:reserved"),
+        ("llm.mock", {"prompt": 5}, "regular"),
+        ("llm.mock", {"mock_latency": "nan"}, "regular"),
+        ("llm.mock", {"mock_latency": "inf"}, "regular"),
+        ("llm.mock", {"prompt": "null\x00character"}, "regular"),
+    ],
+)
+async def test_invalid_jobs_are_rejected_before_entering_the_queue(client, pool, type_, payload, key):
+    response = await client.post(
+        "/jobs", json={"type": type_, "payload": payload}, headers={"Idempotency-Key": key}
+    )
+    assert response.status_code == 400
+    assert not await pool.fetchval("SELECT count(*) FROM jobs")
+    assert not await pool.fetchval("SELECT count(*) FROM outbox")
+
 
 async def test_create_job_requires_idempotency_key(client):
     r = await client.post("/jobs", json={"type": "llm.mock"})

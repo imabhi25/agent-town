@@ -20,8 +20,9 @@ from uuid import UUID
 import asyncpg
 from redis.asyncio import Redis
 
+from app.circuit import circuit_key
 from app.event_publisher import EVENTS_STREAM, parse_event
-from app.stats import compute_stats
+from app.stats import active_worker_ids, compute_stats
 
 log = logging.getLogger("hub")
 
@@ -106,6 +107,7 @@ class EventHub:
         self.idle_mode = idle_mode
         self.idle = idle_mode
         self._wake = asyncio.Event()
+        self._activation = asyncio.Lock()
         self.min_interval = 1.0 / fps
         self.send_timeout, self.max_pending = send_timeout, max_pending
         self.clients: set[Client] = set()
@@ -120,9 +122,11 @@ class EventHub:
         """Call before register(). If the hub was idle (nobody connected) its position is stale,
         so jump to the newest event; older ones reach the new client through the snapshot."""
         if self.idle_mode and self.idle:
-            await self.init()
-            self.idle = False
-            self._wake.set()
+            async with self._activation:
+                if self.idle:
+                    await self.init()
+                    self.idle = False
+                    self._wake.set()
 
     def register(
         self, send: Callable[[dict], Awaitable[None]], close: Callable[[], Awaitable[None]] | None
@@ -146,10 +150,12 @@ class EventHub:
                 self.idle = True
                 self._wake.clear()
                 waiters = [asyncio.create_task(self._wake.wait()), asyncio.create_task(stop.wait())]
-                await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
-                for w in waiters:
-                    w.cancel()
-                await asyncio.gather(*waiters, return_exceptions=True)
+                try:
+                    await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for w in waiters:
+                        w.cancel()
+                    await asyncio.gather(*waiters, return_exceptions=True)
                 continue
             try:
                 resp = await self.redis.xread(
@@ -189,47 +195,105 @@ async def build_snapshot(
 ) -> dict:
     """Everything a client needs to draw the world: goals, tasks, workers, queue depth, dead
     jobs (for replay) and the last 100 events (oldest first, up to the stream id `up_to`)."""
-    goal_rows = await pool.fetch(
+    if worker_ids is None:
+        worker_ids = await active_worker_ids(redis)
+    entries = await redis.xrevrange(EVENTS_STREAM, max=up_to, count=SNAPSHOT_EVENTS)
+    last_id = up_to if up_to != "+" else (entries[0][0] if entries else "0-0")
+    # One database snapshot for the counters, graph and stats, even when workers are
+    # committing during the handshake. The stream may still be catching up to Postgres.
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+        snapshot = await _read_snapshot(conn, redis, worker_ids, last_id)
+    snapshot["events"] = [parse_event(sid, f) for sid, f in reversed(entries)]
+    snapshot["open_circuits"] = [
+        name
+        for name in ("llm", "planner")
+        if await redis.hget(circuit_key(name), "state") in ("open", "half_open")
+    ]
+    return snapshot
+
+
+async def _read_snapshot(
+    conn: asyncpg.Connection, redis: Redis, worker_ids: list[str], last_id: str
+) -> dict:
+    # Keep approval gates reachable after a busy spell. Both windows are bounded,
+    # and a recent goal waiting for approval belongs in the response just once.
+    goal_rows = await conn.fetch(
         """
-        SELECT id, prompt, status, plan_source, error, created_at
-        FROM goals ORDER BY created_at DESC, id LIMIT $1
+        WITH selected AS (
+            (SELECT id FROM goals ORDER BY created_at DESC, id LIMIT $1)
+            UNION
+            (SELECT g.id FROM goals g WHERE EXISTS (
+                SELECT 1 FROM tasks t
+                WHERE t.goal_id = g.id AND t.status = 'awaiting_approval'
+             ) ORDER BY g.created_at DESC, g.id LIMIT $1)
+        )
+        SELECT id, prompt, status, plan_source, error, created_at, planned_at
+        FROM goals JOIN selected USING (id) ORDER BY created_at DESC, id
         """,
         SNAPSHOT_GOALS,
     )
     goal_ids = [g["id"] for g in goal_rows]
-    task_rows = await pool.fetch(
+    task_rows = await conn.fetch(
         """
-        SELECT id, goal_id, key, name, description, depends_on, needs_approval, status
-        FROM tasks WHERE goal_id = ANY($1::uuid[]) ORDER BY goal_id, key
+        SELECT t.id, t.goal_id, t.key, t.name, t.description, t.depends_on, t.needs_approval,
+               t.status, j.id AS job_id, j.status AS job_status, j.locked_by AS worker,
+               j.attempts, j.completed_at,
+               planned.task->>'role' AS role, planned.task->>'group' AS task_group
+        FROM tasks t
+        LEFT JOIN jobs j ON j.idempotency_key = 'task:' || t.id::text
+        LEFT JOIN jobs p ON p.idempotency_key = 'planner:' || t.goal_id::text
+        LEFT JOIN job_outputs o ON o.job_id = p.id
+        LEFT JOIN LATERAL jsonb_array_elements(o.output->'tasks')
+            WITH ORDINALITY AS planned(task, position) ON planned.task->>'id' = t.key
+        WHERE t.goal_id = ANY($1::uuid[]) ORDER BY t.goal_id, planned.position, t.key
         """,
         goal_ids,
     )
     counts = {
         r["status"]: r["n"]
-        for r in await pool.fetch("SELECT status, count(*) AS n FROM jobs GROUP BY status")
+        for r in await conn.fetch("SELECT status, count(*) AS n FROM jobs GROUP BY status")
     }
     running = {
         r["locked_by"]: str(r["id"])
-        for r in await pool.fetch("SELECT id, locked_by FROM jobs WHERE status = 'running'")
+        for r in await conn.fetch("SELECT id, locked_by FROM jobs WHERE status = 'running'")
     }
-    dead_rows = await pool.fetch(
+    dead_rows = await conn.fetch(
         "SELECT id, type FROM jobs WHERE status = 'dead' ORDER BY updated_at DESC LIMIT 20"
     )
-    if worker_ids is None:
-        worker_ids = sorted([k.split(":", 2)[2] async for k in redis.scan_iter("worker:hb:*")])
-    entries = await redis.xrevrange(EVENTS_STREAM, max=up_to, count=SNAPSHOT_EVENTS)
-    stats = await compute_stats(pool, redis, worker_ids=worker_ids)
+    # Already committed but not yet delivered at the client's stream cursor. These events
+    # belong in the feed when they arrive, but must not increment counters a second time.
+    # Check actual IDs, since concurrent transactions can commit out of sequence.
+    in_transit = await redis.xrange(EVENTS_STREAM, min="(" + last_id, count=MAX_PENDING)
+    reflected = await conn.fetch(
+        "SELECT id FROM events WHERE published_at IS NULL OR id = ANY($1::bigint[])",
+        [int(fields["id"]) for _, fields in in_transit],
+    )
+    stats = await compute_stats(conn, redis, worker_ids=worker_ids)
     return {
         "type": "snapshot",
         "goals": [
-            _row(g, "id", "prompt", "status", "plan_source", "error", "created_at")
+            _row(g, "id", "prompt", "status", "plan_source", "error", "created_at", "planned_at")
             for g in goal_rows
         ],
         "tasks": [
             {
                 **_row(
-                    t, "id", "goal_id", "key", "name", "description", "needs_approval", "status"
+                    t,
+                    "id",
+                    "goal_id",
+                    "key",
+                    "name",
+                    "description",
+                    "needs_approval",
+                    "status",
+                    "job_id",
+                    "job_status",
+                    "worker",
+                    "attempts",
+                    "completed_at",
+                    "role",
                 ),
+                "group": t["task_group"],
                 "depends_on": [str(d) for d in t["depends_on"]],
             }
             for t in task_rows
@@ -245,6 +309,6 @@ async def build_snapshot(
         },
         "stats": stats,
         "dead_jobs": [{"job_id": str(r["id"]), "type": r["type"]} for r in dead_rows],
-        "events": [parse_event(sid, f) for sid, f in reversed(entries)],
-        "last_event_id": up_to if up_to != "+" else (entries[0][0] if entries else "0-0"),
+        "last_event_id": last_id,
+        "reflected_event_ids": [r["id"] for r in reflected],
     }

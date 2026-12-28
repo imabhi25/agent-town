@@ -6,7 +6,7 @@ import { defineConfig } from "@playwright/test";
 //
 // Needs Postgres and Redis on localhost with the schema loaded (docker compose up -d), then:
 //   npm run e2e:fullstack            (PYTHON=path/to/python if `python` is not the project's venv)
-const API = "http://127.0.0.1:8000";
+const API = `http://127.0.0.1:${process.env.E2E_API_PORT ?? "8000"}`;
 const WEB = "http://localhost:4174";
 
 export default defineConfig({
@@ -28,7 +28,7 @@ export default defineConfig({
   outputDir: "test-results/fullstack",
   webServer: [
     {
-      // Empties the tables and Redis first (localhost only), then serves the API on 8000.
+      // The launcher reads the same E2E_API_PORT as the browser and API assertions.
       command: `${process.env.PYTHON ?? "python"} scripts/e2e_backend.py`,
       cwd: "..",
       url: `${API}/health`,

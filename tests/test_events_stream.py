@@ -11,7 +11,7 @@ from helpers import _wait_for
 
 from app.event_publisher import EVENTS_STREAM, publish_events
 from app.events import add_event
-from app.hub import EventHub, build_snapshot
+from app.hub import SNAPSHOT_GOALS, EventHub, build_snapshot
 
 
 async def _add(pool, n: int, start: int = 0, type_: str = "test.event") -> None:
@@ -121,6 +121,9 @@ async def test_snapshot_content(api, pool, redis):
         {"id": "worker-2", "job_id": snap["workers"][1]["job_id"]},
     ]
     assert snap["workers"][1]["job_id"] is not None
+    assert snap["tasks"][0]["job_id"] == snap["workers"][1]["job_id"]
+    assert snap["tasks"][0]["job_status"] == "running"
+    assert snap["tasks"][0]["worker"] == "worker-2"
     assert snap["queue"]["running"] == 1 and snap["queue"]["queued"] == 1  # planner + task jobs
     types = [e["type"] for e in snap["events"]]
     assert types[0] == "goal.created" and types.count("task.created") == 4
@@ -135,6 +138,41 @@ async def test_snapshot_returns_only_the_last_100_events_oldest_first(pool, redi
     snap = await build_snapshot(pool, redis)
     assert len(snap["events"]) == 100
     assert [e["payload"]["n"] for e in snap["events"]] == list(range(30, 130))
+
+
+async def test_snapshot_keeps_pending_approvals_when_newer_goals_displace_the_graph(pool, redis):
+    older = await pool.fetchval(
+        "INSERT INTO goals (prompt, status) VALUES ('Needs approval', 'running') RETURNING id"
+    )
+    await pool.execute(
+        "INSERT INTO tasks (goal_id, name, needs_approval, status) "
+        "VALUES ($1, 'Publish', true, 'awaiting_approval')",
+        older,
+    )
+    await pool.execute(
+        "INSERT INTO goals (prompt, status) SELECT 'Newer', 'succeeded' "
+        "FROM generate_series(1, $1::int)",
+        SNAPSHOT_GOALS + 5,
+    )
+    snap = await build_snapshot(pool, redis)
+    assert len(snap["goals"]) == SNAPSHOT_GOALS + 1
+    assert snap["goals"][0]["prompt"] == "Newer"
+    assert snap["goals"][-1]["id"] == str(older)
+    assert snap["tasks"][0]["status"] == "awaiting_approval"
+    await pool.execute("UPDATE tasks SET status = 'rejected' WHERE goal_id = $1", older)
+    assert len((await build_snapshot(pool, redis))["goals"]) == SNAPSHOT_GOALS
+
+
+async def test_snapshot_marks_unpublished_and_in_transit_events_already_counted(api, pool, redis):
+    for i in range(3):
+        await api.post("/jobs", json={"type": "llm.mock"}, headers={"Idempotency-Key": str(i)})
+    await publish_events(pool, redis, batch_size=2)
+    cursor = (await redis.xrange(EVENTS_STREAM))[0][0]
+    snapshot = await build_snapshot(pool, redis, up_to=cursor)
+    assert snapshot["queue"]["depth"] == 3
+    assert len(snapshot["events"]) == 1
+    await publish_events(pool, redis)
+    assert sorted(snapshot["reflected_event_ids"]) == (await _stream_ids(redis))[1:]
 
 
 # --- hub: batching, slow clients, disconnects --------------------------------------------------

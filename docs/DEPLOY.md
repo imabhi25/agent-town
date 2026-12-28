@@ -25,13 +25,13 @@ Set these on **Render** (dashboard, or `render.yaml` + Blueprint). Secrets are `
 
 | Variable | Value | Secret? | Why |
 |---|---|---|---|
-| `LIVE_DEMO` | `true` | no | Embedded workers, 2 quiet workers, caps, flood limit 100, sleep when idle |
+| `LIVE_DEMO` | `true` | no | Six embedded workers, a 45-second lease, daily caps, up to 100 jobs per flood and sleep when idle |
 | `AUTO_MIGRATE` | `true` | no | Neon starts empty; the app applies `migrations/*.sql` at startup |
 | `TRUST_FORWARDED_FOR` | `true` | no | Render's proxy sets `X-Forwarded-For`; without it every visitor shares one per-IP limit |
-| `PLANNER` | `fixed` | no | Presets only: a built-in task graph, no LLM. Free-text goals get a 400 and the web app hides the box. Use `gemini` only if you want the real planner |
+| `PLANNER` | `fixed` | no | Choose `fixed` for a live preset picker or `gemini` for custom prompts. Presets and the guided demo always use mock workers. |
 | `DATABASE_URL` | Neon **direct** string ending `?sslmode=require` | **yes** | See "Neon" |
 | `REDIS_URL` | Upstash `rediss://default:PASSWORD@HOST:6379` | **yes** | `rediss` = TLS |
-| `CORS_ORIGINS` | `https://YOUR-SITE.vercel.app` (no trailing slash) | no | Only your site may call the API or open the WebSocket |
+| `CORS_ORIGINS` | `https://YOUR-SITE.vercel.app` (no trailing slash) | no | Allowed browser origins for the API and WebSocket. The demo has no user authentication. |
 | `GEMINI_API_KEY` | leave empty with `PLANNER=fixed` | **yes** | Not needed (and ignored) when `PLANNER=fixed`. With `PLANNER=gemini`: empty = mock planner only. Server-side only, never in the web app |
 | `GEMINI_DAILY_CAP` | `50` | no | Hard daily cap on real Gemini calls; over it, the mock planner runs |
 | `LIVE_GOALS_DAILY_CAP` | `30` | no | Live goals per UTC day across everyone; over it the API answers 429 |
@@ -66,14 +66,22 @@ in the logs instead of running open.
 ```bash
 curl https://YOUR-SERVICE.onrender.com/healthz
 # {"status":"ok","live":true,"sleeping":false}   (the first call may take ~1 minute: cold start)
+curl https://YOUR-SERVICE.onrender.com/config
+# Check the planner, presets, lease_seconds, flood_max and embedded_workers.
 
 curl -s -o /dev/null -w "%{http_code}\n" -X OPTIONS https://YOUR-SERVICE.onrender.com/goals \
   -H "Origin: https://evil.example" -H "Access-Control-Request-Method: POST"
 # 400: another site is refused
 ```
-Then open the Vercel site. You should see "Recorded Trace (Waking Live Backend...)" with a preset
-already playing, then "Live Backend Connected" and the page switching to live. Type a goal, watch
-workers move, approve the card, press Kill worker.
+Open the Vercel site. The town plays a recording while the backend wakes. Wait for **Live stream**.
+With the default planner, select **Happy path** and click **Run preset**. With the Gemini planner,
+enter a sample goal. Approve the final task in **Blueprint** and open **Task results**. For a recovery
+test, choose **Run Chaos Demo** and wait for a replacement worker to reclaim the interrupted task.
+The live lease is 45 seconds and workers check for expired claims every 30 seconds.
+
+All visitors share the goal list, task outputs, approvals and worker controls. Keep this deployment
+for demonstrations using sample data. The browser stores the most recent submitted goal ID in
+session storage so a reload can select it again while it remains in the snapshot.
 
 ## What the free tiers do to the demo
 - **Render free** spins the service down after about 15 minutes without traffic and takes from
@@ -85,17 +93,16 @@ workers move, approve the card, press Kill worker.
     month: if you add another free Render service, turn the workflow off (Actions, Disable workflow).
     GitHub pauses scheduled workflows after 60 days without repository activity; re-enable it in the
     Actions tab. Set the repository variable `KEEP_ALIVE_URL` if the backend URL changes.
-  - **Waking screen:** the site starts on a recorded trace and pings `/healthz` every 5 seconds for
-    up to 3 minutes, with a note under the pill that counts the seconds ("Waking the free server
-    (42s)..."), then every 15 seconds in the background. Live turns on by itself when it answers.
-- **Neon free** suspends compute after a few idle minutes. `LIVE_DEMO` makes the app go to sleep
-  itself after `IDLE_SLEEP_SECONDS` (300) with no new goals, which stops polling so Neon can
-  suspend too. The pool drops idle connections after 60 seconds so it reconnects instead of using a
-  dead one.
+  - The page polls `/healthz` every 5 seconds for up to 3 minutes, then every 15 seconds.
+    If the live stream cannot deliver its first snapshot within 15 seconds, the page returns to
+    the recording. A visitor who chose or paused a recording can switch to Live manually.
+- **Neon free** can suspend after work drains. After `IDLE_SLEEP_SECONDS` (300 by default),
+  workers may sleep once no jobs or unpublished entries remain. A pending approval can wait
+  through sleep. Approving or rejecting the task wakes the dispatcher and event publisher.
 - **Upstash free** has a monthly command limit (500K is what the code assumes, `REDIS_MONTHLY_LIMIT`).
   Quiet polling (workers block for 5 seconds, 10s heartbeats) plus a guard that turns live mode off
   at 90% keep the demo inside it. `/healthz` reports `live:false` when the guard has closed live mode;
-  the site then stays on recordings.
+  the site then stays on recordings. The budget resets at the start of each UTC month.
 - **Gemini** is capped per day (`GEMINI_DAILY_CAP`) and falls back to the mock planner. The chaos
   flood button only ever creates mock jobs.
 
@@ -140,13 +147,10 @@ then run the tests and boot the app before committing.
 | WebSocket closes immediately | Same origin problem (the WebSocket origin is checked against `CORS_ORIGINS`) |
 | `prepared statement ... does not exist` | `DATABASE_URL` is the pooled host and something bypassed `app/db.py` |
 | `SSL` / `connection refused` to Postgres | Missing `?sslmode=require` |
-| 429 on goals | The daily live-goal cap or the per-IP limit: the page shows a friendly message and the presets still work |
+| 429 on goals | The live daily cap or per-IP limit was reached. Recorded presets remain available. |
 | `/healthz` says `live:false` | The Redis command-budget guard closed live mode for the month |
 
-## Not tested here
-The Docker image, Render, Neon, Upstash and Vercel could not be exercised from the development
-machine (no Docker, no accounts). What was verified: the app boots from a clean virtualenv built
-from the same dependency list with the live-demo variables set, applies the migrations to an empty
-database, runs a goal to success with approval, has no worker errors, and answers a foreign-origin
-request with no CORS headers; the TLS and hosted-service paths follow the providers' documentation.
-Treat the first real deploy as the real test and read the Render logs.
+## Deployment checks
+Local Docker tests cover startup, migrations, the configured CORS policy and the approval flow
+through idle sleep. Verify the actual Vercel origin, hosted database TLS, proxy headers and
+provider limits after deployment. Check the Render logs for startup errors.

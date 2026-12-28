@@ -126,7 +126,7 @@ async def enqueue_task(conn: asyncpg.Connection, goal_id: UUID, task_id: UUID) -
     Returns False if the task was no longer waiting to be queued. The unique idempotency key on
     the job is a second guard: a task can never get two jobs.
     """
-    goal = await conn.fetchrow("SELECT prompt FROM goals WHERE id = $1", goal_id)
+    goal = await conn.fetchrow("SELECT prompt, plan_source FROM goals WHERE id = $1", goal_id)
     task = await conn.fetchrow(
         "SELECT id, name, description, depends_on, status FROM tasks WHERE id = $1", task_id
     )
@@ -140,6 +140,9 @@ async def enqueue_task(conn: asyncpg.Connection, goal_id: UUID, task_id: UUID) -
         "task_id": str(task_id),
         "prompt": build_task_prompt(goal["prompt"], task, deps),
     }
+    # Presets and fallback plans are wholly offline, even on a Gemini deployment.
+    if goal["plan_source"] in ("fixed", "mock", "fallback"):
+        payload["demo_plan"] = True
     job_id = await conn.fetchval(
         """
         INSERT INTO jobs (task_id, type, payload, idempotency_key)
@@ -263,6 +266,56 @@ async def job_died(
             await fail_goal(conn, goal_id, f"task failed: {error}")
     elif job_type == "planner":
         await fail_goal(conn, UUID(payload["goal_id"]), f"planning failed: {error}")
+
+
+async def resume_goal(
+    conn: asyncpg.Connection, goal_id: UUID, task_id: UUID | None, job_type: str
+) -> bool:
+    """Reopen a failed goal inside the replay transaction. Never undo a human rejection.
+
+    The original job is reused. Successful siblings keep their outputs. If several jobs died,
+    each needs an explicit replay and the graph resumes only after the last one is requeued.
+    """
+    goal = await _lock_goal(conn, goal_id)
+    if goal is None or goal["status"] != "failed":
+        return False
+    if await conn.fetchval(
+        "SELECT EXISTS (SELECT FROM tasks WHERE goal_id = $1 AND status = 'rejected')", goal_id
+    ):
+        return False
+
+    if job_type == "planner":
+        if await conn.fetchval("SELECT EXISTS (SELECT FROM tasks WHERE goal_id = $1)", goal_id):
+            return False
+        status = "planning"
+    else:
+        restored = await conn.fetchval(
+            """
+            UPDATE tasks SET status = 'queued'
+            WHERE id = $1 AND goal_id = $2 AND status = 'failed' RETURNING id
+            """,
+            task_id,
+            goal_id,
+        )
+        if restored is None:
+            return False
+        if await conn.fetchval(
+            "SELECT EXISTS (SELECT FROM tasks WHERE goal_id = $1 AND status = 'failed')", goal_id
+        ):
+            return True
+        status = "running"
+        # Only tasks that had not started were cancelled. Check dependencies and approval
+        # gates again instead of directly scheduling any of those tasks.
+        await conn.execute(
+            "UPDATE tasks SET status = 'pending' WHERE goal_id = $1 AND status = 'cancelled'",
+            goal_id,
+        )
+
+    await conn.execute("UPDATE goals SET status = $2, error = NULL WHERE id = $1", goal_id, status)
+    await add_event(conn, "goal.resumed", {"goal_id": str(goal_id), "status": status})
+    if status == "running":
+        await advance_goal(conn, goal_id)
+    return True
 
 
 class NotAwaitingApproval(Exception):

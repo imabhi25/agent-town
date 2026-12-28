@@ -9,18 +9,21 @@ import { createApi, parseConfig, type PublicConfig } from "./api";
 import { ChaosDemoController, isDemoActive } from "./chaosDemo";
 import { ChaosDemoBanner } from "./ChaosDemoBanner";
 import { CityMap } from "./CityMap";
+import { deriveTown } from "./city3d/townModel";
 import { defaultView, parseViewOverride, prefersReducedMotion, supportsWebGL2, type ViewMode } from "./city3d/webgl";
 import { Connection } from "./connection";
 import { Controller } from "./controller";
-import { ModeBar, PresetPicker, PromptBox, StatusPill } from "./controls";
+import { LivePresets, ModeBar, PresetPicker, PromptBox, StatusPill } from "./controls";
 import { formatEventFeed } from "./eventFeed";
+import { GoalResults } from "./GoalResults";
 import { HealthMonitor } from "./health";
 import { Replayer } from "./replay";
 import { TownStore } from "./townStore";
 import type { PresetInfo, Trace } from "./types";
 import "./styles.css";
 
-const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8000";
+const API_URL = ((import.meta.env.VITE_API_URL as string | undefined) || "http://localhost:8000").replace(/\/+$/, "");
+const GOAL_KEY = `agent-town.goal:${API_URL}`;
 const timers = {
   setTimer: (fn: () => void, ms: number) => setTimeout(fn, ms),
   clearTimer: (t: unknown) => clearTimeout(t as number),
@@ -56,12 +59,12 @@ export function App() {
           {
             apiUrl: API_URL,
             openSocket: (url) => new WebSocket(url) as never,
-            fetchJson: (url) => getJson(url),
+            fetchJson: (url) => getJson(url, 15_000),
             ...timers,
           },
           s,
         ),
-      submitGoal: (prompt) => api.submitGoal(prompt),
+      submitGoal: (prompt, preset) => preset ? api.submitPresetGoal(preset) : api.submitGoal(prompt),
     });
   }, [api]);
 
@@ -88,6 +91,7 @@ export function App() {
   const pendingLiveDemo = useRef(false);
 
   const [config, setConfig] = useState<PublicConfig | null>(null);
+  const [configError, setConfigError] = useState(false);
   const webgl2 = useMemo(() => supportsWebGL2(), []);
   const [view, setView] = useState<ViewMode>(() =>
     defaultView({ webgl2, reducedMotion: prefersReducedMotion(), override: parseViewOverride(location.search) }),
@@ -97,35 +101,75 @@ export function App() {
   const ui = useSyncExternalStore(ctl.subscribe, ctl.getUi);
 
   useEffect(() => {
-    if (ui.health !== "connected" || config) return;
+    if (ui.health !== "connected") return;
     let live = true;
-    getJson<unknown>(`${API_URL}/config`, 10_000)
-      .then((b) => live && setConfig(parseConfig(b)))
-      .catch(() => undefined);
+    let retry: number | undefined;
+    const load = async () => {
+      try {
+        const body = await getJson<unknown>(`${API_URL}/config`, 10_000);
+        if (!live) return;
+        setConfig(parseConfig(body));
+        setConfigError(false);
+      } catch {
+        if (!live) return;
+        setConfigError(true);
+        retry = window.setTimeout(load, 5_000);
+      }
+    };
+    void load();
     return () => {
       live = false;
+      window.clearTimeout(retry);
     };
-  }, [ui.health, config]);
+  }, [ui.health]);
 
   const store = useSyncExternalStore(ctl.deps.store.subscribe, ctl.deps.store.getView);
   const feed = useMemo(() => formatEventFeed(store.events), [store.events]);
+  const ready = ui.mode === "live" && store.status === "open" && !!store.snapshot;
+  const off = ui.liveOffReason || (ready ? "" : "Connecting to the live event stream…");
+  const chaosOff = config?.embeddedWorkers === false ? "Chaos controls need workers running inside the API." : "";
 
   useEffect(() => {
     if (!pendingLiveDemo.current) return;
-    if (ui.mode === "live" && store.status === "open") {
+    if (ready && !chaosOff) {
       pendingLiveDemo.current = false;
       void chaosDemo.start({ mode: ui.mode, health: ui.health, socketOpen: true });
-    } else if (ui.mode === "recorded" && ui.health !== "connected") {
+    } else if (ui.mode === "recorded" || chaosOff) {
       pendingLiveDemo.current = false;
     }
-  }, [chaosDemo, store.status, ui.health, ui.mode]);
+  }, [chaosDemo, ready, chaosOff, ui.health, ui.mode]);
 
   const demoRunning = isDemoActive(demo.step);
+  const inputUi = { ...ui, liveOffReason: off || (demoRunning ? "Finish or cancel the guided demo first." : "") };
+  const submitted = ui.mode !== "live" ? undefined
+    : demoRunning || demo.goalId
+      ? { id: demo.goalId, prompt: "Chaos recovery — pause mid-job, XAUTOCLAIM, approve" }
+      : ui.goal;
+  // The event stream is shared. Remember only this tab's last accepted ID, never the prompt.
+  const [lastGoalId, setLastGoalId] = useState(() => {
+    try { return sessionStorage.getItem(GOAL_KEY); } catch { return null; }
+  });
+  useEffect(() => {
+    if (!submitted?.id) return;
+    setLastGoalId(submitted.id);
+    try { sessionStorage.setItem(GOAL_KEY, submitted.id); } catch { /* storage can be disabled */ }
+  }, [submitted?.id]);
+  const remembered = ui.mode === "live" && lastGoalId
+    ? store.snapshot?.goals.find((g) => g.id === lastGoalId) : null;
+  const goal = submitted ?? (remembered && typeof remembered.prompt === "string"
+    ? { id: lastGoalId, prompt: remembered.prompt } : undefined);
+  const model = useMemo(() => deriveTown(store, goal?.id), [store.events, store.snapshot, goal?.id]);
+  const snapshotGoal = store.snapshot?.goals.find((g) => g.id === model.goalId);
+  const source = store.events.find((e) =>
+    e.type === "goal.planned" && e.payload.goal_id === model.goalId
+  )?.payload.source ?? snapshotGoal?.plan_source;
+  const failed = model.goalStatus === "failed";
+  const planning = (!!goal || !!model.goalId) && !failed && !model.tasks.length && !source;
   const demoDisabled =
-    demoRunning ||
-    (ui.mode === "live" && store.status !== "open") ||
+    demoRunning || !!chaosOff || ui.goal?.id === null ||
+    (ui.mode === "live" && !ready) ||
     (ui.mode === "recorded" && ui.health !== "connected");
-  const demoTitle = demoRunning
+  const demoTitle = chaosOff || (demoRunning
     ? "Guided chaos demo is currently running."
     : ui.mode === "recorded"
       ? ui.health === "connected"
@@ -133,23 +177,29 @@ export function App() {
         : ui.health === "waking"
           ? "Currently in recorded-replay mode while the live backend wakes up. Switch to Live once connected."
           : "Currently in recorded-replay mode because the live backend is offline. Switch to Live when connected."
-      : store.status !== "open"
+      : !ready
         ? "Connecting to the live event stream…"
-        : "Submit a goal, kill a worker mid-job, watch XAUTOCLAIM recovery, and approve to finish.";
+        : "Submit a goal, kill a worker mid-job, watch XAUTOCLAIM recovery, and approve to finish.");
 
   const actions = {
-    selectPreset: (id: string) => void ctl.selectPreset(id),
-    goLive: () => ctl.goLive(),
-    goRecorded: () => void ctl.goRecorded(),
+    selectPreset: (id: string) => { pendingLiveDemo.current = false; chaosDemo.reset(); void ctl.selectPreset(id); },
+    goLive: () => { if (ui.mode !== "live") chaosDemo.reset(); ctl.goLive(); },
+    goRecorded: () => { pendingLiveDemo.current = false; chaosDemo.reset(); void ctl.goRecorded(); },
     play: () => ctl.play(),
     pause: () => ctl.pause(),
     restart: () => ctl.restart(),
     setSpeed: (s: number) => ctl.setSpeed(s),
-    submitPrompt: (t: string) => ctl.submitPrompt(t),
+    submitPrompt: (t: string, preset?: string) => {
+      if (inputUi.liveOffReason) return Promise.resolve(null);
+      chaosDemo.reset();
+      return ctl.submitPrompt(t, preset);
+    },
   };
 
   const startDemo = () => {
-    void chaosDemo.start({ mode: ui.mode, health: ui.health, socketOpen: store.status === "open" });
+    if (demoDisabled) return;
+    ctl.clearNotice();
+    void chaosDemo.start({ mode: ui.mode, health: ui.health, socketOpen: ready });
   };
 
   const currentPreset = ui.presets.find((p) => p.preset === ui.preset);
@@ -200,6 +250,7 @@ export function App() {
       <div className="toast-stack">
         <ChaosDemoBanner
           demo={demo}
+          leaseSeconds={config?.leaseSeconds}
           onCancel={() => {
             pendingLiveDemo.current = false;
             chaosDemo.cancel();
@@ -218,16 +269,22 @@ export function App() {
         {ui.notice && (
           <p className="notice toast-notice" role="alert" data-testid="notice">
             {ui.notice}
+            <button type="button" aria-label="Dismiss notice" onClick={() => ctl.clearNotice()}>×</button>
           </p>
         )}
         {viewNotice && (
           <p className="notice toast-notice" role="status" data-testid="view-notice">
             {viewNotice}
+            <button type="button" aria-label="Dismiss view notice" onClick={() => setViewNotice("")}>×</button>
           </p>
         )}
       </div>
 
       <CityMap
+        model={model}
+        planning={planning}
+        failed={failed}
+        demoPlanner={ui.mode === "live" && (source === "mock" || source === "fallback")}
         view={view}
         onViewFail={(why) => {
           setViewNotice(why);
@@ -235,24 +292,35 @@ export function App() {
         }}
         state={store}
         api={api}
-        off={ui.liveOffReason}
+        off={off}
+        chaosOff={chaosOff}
+        floodMax={config?.floodMax}
         notify={(r) => ctl.report(r)}
-        spotlightApproval={demo.step === "approval"}
+        spotlightApproval={demo.step === "approval" ? demo.approvalTaskId : null}
         renderLeftPanel={({ overlay, chaosControls, dlqControls }) => (
           <aside className="panel panel-left" aria-label="Controls and event log">
-            <div className="brand-head">
-              <div>
-                <h1>Agent Town</h1>
-                <p className="brand-sub">Distributed Job Engine</p>
+            <header className="brand">
+              <div className="brand-head">
+                <div>
+                  <h1>Agent Town</h1>
+                  <p className="brand-sub">Distributed Job Engine</p>
+                </div>
+                <span className="mode-chip" data-testid="mode">
+                  {ui.mode === "live" ? store.status === "open" ? "Live stream" : "Connecting…" : "Trace replay"}
+                </span>
               </div>
-              <span className="mode-chip" data-testid="mode">
-                {ui.mode === "live"
-                  ? store.status === "open"
-                    ? "Live stream"
-                    : "Connecting…"
-                  : "Trace replay"}
-              </span>
-            </div>
+              <a className="proof" href="https://github.com/imabhi25/agent-town#checked-under-crashes"
+                target="_blank" rel="noreferrer">
+                <span><b>10,000</b> jobs</span>
+                <span><b>759</b> crashes</span>
+                <span><b>0</b> lost</span>
+                <span className="proof-link">TLA+ model checked <strong>GitHub{" "}
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                    <path d="M2 8 8 2M2 2h6v6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  </svg>
+                </strong></span>
+              </a>
+            </header>
 
             <div className="tabs" role="tablist" aria-label="Workspace panels">
               <button
@@ -278,47 +346,57 @@ export function App() {
               </button>
             </div>
 
-            {leftTab === "demo" ? (
-              <div className="tab-body" role="tabpanel" aria-label="Demo">
-                {config?.planner === "gemini" && <PromptBox ui={ui} a={actions} />}
+            <div className="tab-body" role="tabpanel" aria-label="Demo" hidden={leftTab !== "demo"}>
+              {configError && ui.mode === "live" && <p role="status" className="muted">Retrying live settings…</p>}
+              {config?.planner === "gemini" && <PromptBox ui={inputUi} a={actions} />}
+              {ui.mode === "live" && config?.planner === "fixed" && (
+                <LivePresets ui={inputUi} a={actions} presets={config.presets.length ? config.presets : ui.presets} />
+              )}
 
-                <div className="goal-card">
-                  <span className="goal-kicker">
-                    {ui.mode === "live" ? "Active Goal" : "Trace Scenario"}
-                  </span>
-                  <p className="goal-text">
-                    {ui.mode === "live"
-                      ? demo.step !== "idle"
-                        ? "Chaos recovery — pause mid-job, XAUTOCLAIM, approve"
-                        : config?.planner === "gemini"
-                          ? "Type any goal above or try an example chip"
-                          : "Ready for a live preset or 1-click Chaos Demo"
-                      : currentPreset?.name ?? "Chaos recovery"}
-                  </p>
-                </div>
-
-                <PresetPicker ui={ui} a={actions} />
-
-                <section className="event-stream-wrap" aria-labelledby="stream-h">
-                  <div className="subhead">
-                    <h3 id="stream-h">Live Event Stream</h3>
-                    <span className="muted mono">{feed.length}</span>
-                  </div>
-                  {feed.length === 0 ? (
-                    <p className="muted">Waiting for engine events…</p>
-                  ) : (
-                    <ul className="event-stream" data-testid="event-stream">
-                      {feed.map((item) => (
-                        <li key={item.id} className={`ev ${item.tone}`}>
-                          <span className={`ev-tag ${item.tone}`}>{item.tag}</span>
-                          <span className="ev-text">{item.text}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
+              <div className="goal-card" aria-live="polite">
+                <span className="goal-kicker">
+                  {ui.mode !== "live" ? "Trace Scenario" : !goal && model.goalId ? "Shared Goal" : "Active Goal"}
+                  {planning && " · Planning"}
+                  {failed && " · Failed"}
+                  {model.goalStatus === "succeeded" && " · Complete"}
+                </span>
+                <p className="goal-text">
+                  {ui.mode === "live"
+                    ? goal?.prompt ?? (typeof snapshotGoal?.prompt === "string" ? snapshotGoal.prompt
+                      : model.goalId ? `Goal ${model.goalId.slice(0, 8)}`
+                      : config?.planner === "gemini"
+                        ? "Type any goal above or try an example chip"
+                        : "Ready for a live preset or 1-click Chaos Demo")
+                    : currentPreset?.name ?? "Chaos recovery"}
+                </p>
+                {goal?.id && model.goalStatus === "succeeded" && (
+                  <GoalResults key={goal.id} id={goal.id}
+                    load={(id) => getJson(`${API_URL}/goals/${encodeURIComponent(id)}`, 15_000)} />
+                )}
               </div>
-            ) : (
+
+              <PresetPicker ui={ui} a={actions} />
+
+              <section className="event-stream-wrap" aria-labelledby="stream-h">
+                <div className="subhead">
+                  <h3 id="stream-h">{ui.mode === "live" ? "Live" : "Recorded"} Event Stream</h3>
+                  <span className="muted mono">{feed.length}</span>
+                </div>
+                {feed.length === 0 ? (
+                  <p className="muted">Waiting for engine events…</p>
+                ) : (
+                  <ul className="event-stream" data-testid="event-stream">
+                    {feed.map((item) => (
+                      <li key={item.id} className={`ev ${item.tone}`}>
+                        <span className={`ev-tag ${item.tone}`}>{item.tag}</span>
+                        <span className="ev-text">{item.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+            {leftTab === "chaos" && (
               <div className="tab-body" role="tabpanel" aria-label="Chaos & DLQ">
                 {chaosControls}
                 {dlqControls}

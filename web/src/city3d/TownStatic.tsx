@@ -97,7 +97,7 @@ function LightRoads() {
   );
 }
 
-function useStaticGeometry(plan: Plan, preview: boolean) {
+function useStaticGeometry(preview: boolean) {
   return useMemo(() => {
     const b = new Batch();
     const glow = new Batch();
@@ -155,7 +155,7 @@ function useStaticGeometry(plan: Plan, preview: boolean) {
 
     // Preview ghost blueprint pads
     zones.forEach((z, idx) => {
-      const used = preview ? plan.find((p) => p.stage === z.stage) : undefined;
+      const used = preview ? LAYOUT.preview.zones.find((p) => p.stage === z.stage) : undefined;
       const accent = ZONE_COLORS[idx % ZONE_COLORS.length];
       z.slots.slice(0, used?.tasks ?? 0).forEach((s) => {
         b.box([s.size, 0.04, s.size], "#ffffff", [s.x, 0.065, s.z], (s.rot * Math.PI) / 180);
@@ -164,7 +164,7 @@ function useStaticGeometry(plan: Plan, preview: boolean) {
     });
 
     return { geo: b.build(), glowGeo: glow.build() };
-  }, [plan, preview]);
+  }, [preview]);
 }
 
 function Clock() {
@@ -357,7 +357,7 @@ export function TownStatic({ quality = "high", plan, taken, circuitOpen = false,
 }) {
   const preview = plan === undefined;
   const used = plan ?? LAYOUT.preview.zones;
-  const { geo, glowGeo } = useStaticGeometry(used, preview);
+  const { geo, glowGeo } = useStaticGeometry(preview);
   const lots = useMemo(
     () => taken ?? new Set(used.flatMap((p) => LAYOUT.zones[p.stage - 1].slots.slice(0, p.tasks).map((s) => s.id))),
     [taken, used],

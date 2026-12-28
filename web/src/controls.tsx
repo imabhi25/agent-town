@@ -1,5 +1,6 @@
 // Top bar pills, compact preset/playback controls, and prompt box.
 import { useEffect, useState } from "react";
+import type { ApiResult, PublicConfig } from "./api";
 import { compactStatus, wakeHint } from "./health";
 import { SPEEDS } from "./replay";
 import type { UiState } from "./controller";
@@ -12,7 +13,7 @@ interface Actions {
   pause: () => void;
   restart: () => void;
   setSpeed: (s: number) => void;
-  submitPrompt: (text: string) => Promise<unknown>;
+  submitPrompt: (text: string, preset?: string) => Promise<ApiResult | null>;
 }
 
 /** Subtle status dot + compact label in the top floating pill bar. */
@@ -134,13 +135,38 @@ export const EXAMPLE_PROMPTS = [
   "Plan a hackathon",
 ] as const;
 
+export function LivePresets({ ui, a, presets }: { ui: UiState; a: Actions; presets: PublicConfig["presets"] }) {
+  const [id, setId] = useState("");
+  const selected = presets.find((p) => p.preset === id) ?? presets[0];
+  const off = ui.liveOffReason || (ui.goal?.id === null ? "Submitting goal…" : "");
+  if (!selected) return null;
+  return (
+    <form className="prompt" aria-label="Run a live preset" title={off || undefined}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!off) void a.submitPrompt(selected.name, selected.preset);
+      }}>
+      <label htmlFor="live-preset">Live preset</label>
+      <div className="prompt-row">
+        <select id="live-preset" disabled={!!off} value={selected.preset} onChange={(e) => setId(e.target.value)}>
+          {presets.map((p) => <option key={p.preset} value={p.preset}>{p.name}</option>)}
+        </select>
+        <button className="primary" type="submit" disabled={!!off}>Run preset</button>
+      </div>
+      {off && <p className="muted off">{off}</p>}
+    </form>
+  );
+}
+
 export function PromptBox({ ui, a }: { ui: UiState; a: Actions }) {
   const [text, setText] = useState("");
-  const off = ui.liveOffReason;
-  const send = (goal: string) => {
+  const off = ui.liveOffReason || (ui.goal?.id === null ? "Submitting goal…" : "");
+  const send = (goal: string, typed = false) => {
     const trimmed = goal.trim();
     if (!trimmed || off) return;
-    void a.submitPrompt(trimmed).then(() => setText(""));
+    void a.submitPrompt(trimmed).then((result) => {
+      if (typed && result?.ok) setText((current) => current === goal ? "" : current);
+    });
   };
   return (
     <form
@@ -149,24 +175,25 @@ export function PromptBox({ ui, a }: { ui: UiState; a: Actions }) {
       title={off || undefined}
       onSubmit={(e) => {
         e.preventDefault();
-        send(text);
+        send(text, true);
       }}
     >
-      <label>
-        <span>Custom goal</span>
-        <div className="prompt-row">
-          <input
-            value={text}
-            maxLength={500}
-            disabled={!!off}
-            placeholder="Describe anything to build..."
-            onChange={(e) => setText(e.target.value)}
-          />
-          <button className="primary" type="submit" disabled={!!off || !text.trim()}>
-            Plan it
-          </button>
-        </div>
-      </label>
+      <label htmlFor="custom-goal">Custom goal</label>
+      <div className="prompt-row">
+        <input
+          id="custom-goal"
+          aria-describedby="shared-goals"
+          value={text}
+          maxLength={500}
+          disabled={!!off}
+          placeholder="Describe a goal…"
+          onChange={(e) => setText(e.target.value)}
+        />
+        <button className="primary" type="submit" disabled={!!off || !text.trim()}>
+          Plan it
+        </button>
+      </div>
+      <p className="muted" id="shared-goals">Goals are shared. Use sample data.</p>
       <div className="prompt-chips" role="group" aria-label="Example prompts">
         {EXAMPLE_PROMPTS.map((example) => (
           <button

@@ -11,7 +11,12 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   // reducedMotion keeps the existing tests on the 2D map (the default view is 3D when WebGL2 works
   // and motion is not reduced); 3D tests force it with ?view=3d.
-  use: { baseURL: "http://localhost:4173", trace: "retain-on-failure", contextOptions: { reducedMotion: "reduce" } },
+  use: {
+    baseURL: "http://localhost:4173",
+    trace: "retain-on-failure",
+    contextOptions: { reducedMotion: "reduce" },
+    launchOptions: { executablePath: process.env.CHROMIUM_PATH || undefined },
+  },
   webServer: {
     command: "npm run build && npx vite preview --port 4173 --strictPort",
     url: "http://localhost:4173",

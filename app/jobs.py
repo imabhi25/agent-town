@@ -8,6 +8,7 @@ clamped, as the worker does too.
 """
 
 import json
+import math
 
 import asyncpg
 
@@ -19,7 +20,10 @@ class MockFieldRejected(ValueError):
 
 
 def clamp_latency(value) -> float:
-    return min(max(float(value), 0.0), MAX_MOCK_LATENCY)
+    latency = float(value)
+    if not math.isfinite(latency):
+        raise ValueError("mock_latency must be finite")
+    return min(max(latency, 0.0), MAX_MOCK_LATENCY)
 
 
 def sanitize_payload(payload: dict, trusted: bool) -> dict:
@@ -28,7 +32,7 @@ def sanitize_payload(payload: dict, trusted: bool) -> dict:
         if key == "mock_latency":
             try:
                 clean[key] = clamp_latency(clean[key])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 raise MockFieldRejected("mock_latency must be a number") from None
         elif not trusted:
             raise MockFieldRejected(f"{key} is not accepted on this endpoint")

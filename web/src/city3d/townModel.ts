@@ -10,8 +10,8 @@
 //  - a task has no zone field, so the zone is the DAG stage = 1 + deepest stage of its dependencies;
 //  - job events carry job_id + worker; the job -> task link is only `task.queued {job_id, task_id}`;
 //  - jobs with no task (planner job, flood jobs) belong to the Foreman, not a zone.
-import { LAYOUT, zoneForStage } from "./town";
-import type { StoreState } from "../store";
+import { zones as districts } from "../../../docs/reference/town-layout.json";
+import { liveChanges, type StoreState } from "../store";
 import type { TownEvent } from "../types";
 
 export type BuildingStatus =
@@ -33,6 +33,7 @@ export interface TaskView {
   zone: number; // zone index 1..zones (stages past the last zone merge into it)
   slot: number; // 0-based position inside the zone, in creation order
   status: BuildingStatus;
+  stoppedReason?: "rejected" | "cancelled";
   recovering: boolean; // true after worker.killed mid-job until XAUTOCLAIM / next worker picks it up
   jobId: string | null;
   worker: string | null;
@@ -51,7 +52,7 @@ export interface WorkerView {
 
 export interface TownModel {
   goalId: string | null;
-  goalStatus: "none" | "running" | "succeeded";
+  goalStatus: "none" | "running" | "succeeded" | "failed";
   startedMs: number | null;
   finishedMs: number | null;
   tasks: TaskView[]; // current goal only, creation order
@@ -90,22 +91,48 @@ export function stagesOf(tasks: { id: string; depends_on: string[] }[]): Map<str
   return memo;
 }
 
-export function deriveTown(state: Pick<StoreState, "events">): TownModel {
-  const events = state.events;
-  // The current goal is the one whose task.created came last.
-  let goalId: string | null = null;
-  for (const e of events) if (e.type === "task.created") goalId = str(e.payload.goal_id);
-  if (goalId === null) return deriveWorkersOnly(events);
+function taskView(id: string, data: Record<string, unknown>): TaskView {
+  const jobId = str(data.job_id) || null;
+  const status = data.status === "queued" ? data.job_status ?? "queued" : data.status;
+  const stoppedReason = status === "rejected" || status === "cancelled" ? status : undefined;
+  return {
+    id, key: str(data.key), name: str(data.name), role: str(data.role), group: str(data.group),
+    stage: 1, zone: 1, slot: 0, needsApproval: data.needs_approval === true,
+    jobId, worker: status === "running" || status === "succeeded" ? str(data.worker) || null : null,
+    status: status === "failed" || stoppedReason ? "dead"
+      : status === "queued" || status === "running" || status === "retrying" ||
+        status === "succeeded" || status === "awaiting_approval" ? status : "planned",
+    stoppedReason, recovering: false, attempt: Number(data.attempts) || 0, retryAtMs: null,
+    progress: status === "succeeded" ? 1 : 0,
+  };
+}
+
+export function deriveTown(
+  state: Pick<StoreState, "events"> & Partial<Pick<StoreState, "snapshot">>,
+  selected?: string | null,
+): TownModel {
+  const { snapshot } = state;
+  const events = liveChanges(snapshot, state.events);
+  // null means a POST is in flight. Only follow the global feed when no goal was selected.
+  let goalId = selected ?? null;
+  if (selected === undefined) {
+    goalId = str(snapshot?.goals[0]?.id) || null;
+    for (const e of events) {
+      if (e.type === "task.created" || e.type === "goal.created") goalId = str(e.payload.goal_id) || goalId;
+    }
+  }
 
   const tasks = new Map<string, TaskView>();
   const deps = new Map<string, string[]>();
   const jobToTask = new Map<string, string>();
   const workers = new Map<string, WorkerView>();
-  let started: number | null = null;
+  const goal = snapshot?.goals.find((g) => g.id === goalId);
+  let started: number | null = goal?.planned_at ? Date.parse(str(goal.planned_at)) : null;
   let finished: number | null = null;
-  let goalStatus: TownModel["goalStatus"] = "none";
-  let circuitOpen = false;
-  const dead = new Set<string>();
+  let goalStatus: TownModel["goalStatus"] =
+    goal?.status === "running" || goal?.status === "failed" || goal?.status === "succeeded" ? goal.status : "none";
+  let circuitOpen = snapshot?.open_circuits?.includes("llm") ?? false;
+  const dead = new Set(snapshot?.dead_jobs?.map((j) => j.job_id));
   let retries = 0;
   let focus: string | null = null;
 
@@ -121,25 +148,56 @@ export function deriveTown(state: Pick<StoreState, "events">): TownModel {
     const id = jobToTask.get(jobId);
     return id ? tasks.get(id) : undefined;
   };
+  const addTask = (id: string, p: Record<string, unknown>) => {
+    if (!id) return;
+    const t = taskView(id, p);
+    tasks.set(id, t);
+    deps.set(id, Array.isArray(p.depends_on) ? (p.depends_on as string[]) : []);
+    if (t.jobId) jobToTask.set(t.jobId, id);
+    if (t.status === "running" && t.worker && !snapshot?.workers.some((w) => w.id === t.worker)) {
+      t.recovering = true;
+      t.worker = null;
+    }
+  };
+
+  // The last 100 events can consist entirely of unrelated jobs. The snapshot still
+  // contains the selected graph and the task-to-job links needed by future events.
+  for (const t of snapshot?.tasks ?? []) {
+    if (t.goal_id !== goalId) continue;
+    addTask(str(t.id), t);
+    if (goalStatus === "succeeded" && t.completed_at) {
+      const completed = Date.parse(str(t.completed_at));
+      if (Number.isFinite(completed)) finished = Math.max(finished ?? completed, completed);
+    }
+  }
+  for (const w of snapshot?.workers ?? []) setWorker(w.id, w.job_id);
 
   for (const e of events) {
     const p = e.payload;
     const inGoal = str(p.goal_id) === goalId;
     switch (e.type) {
       case "task.created":
-        if (!inGoal) break;
-        tasks.set(str(p.task_id), {
-          id: str(p.task_id), key: str(p.key), name: str(p.name), role: str(p.role), group: str(p.group), stage: 1, zone: 1, slot: 0,
-          status: "planned", recovering: false, jobId: null, worker: null, attempt: 0, retryAtMs: null,
-          needsApproval: p.needs_approval === true, progress: 0,
-        });
-        deps.set(str(p.task_id), Array.isArray(p.depends_on) ? (p.depends_on as string[]) : []);
+        if (inGoal) addTask(str(p.task_id), p);
+        break;
+      case "goal.resumed":
+        if (inGoal) {
+          goalStatus = p.status === "planning" ? "none" : "running";
+          for (const t of tasks.values()) {
+            if (t.stoppedReason === "cancelled") {
+              t.status = "planned";
+              t.stoppedReason = undefined;
+            }
+          }
+        }
         break;
       case "goal.started":
         if (inGoal) {
           goalStatus = "running";
           started = ms(e);
         }
+        break;
+      case "goal.failed":
+        if (inGoal) goalStatus = "failed";
         break;
       case "goal.succeeded":
         if (inGoal) {
@@ -182,6 +240,9 @@ export function deriveTown(state: Pick<StoreState, "events">): TownModel {
         if (t) {
           t.status = "dead";
           t.recovering = false;
+          t.worker = null;
+          t.stoppedReason = e.type === "task.rejected" ? "rejected"
+            : e.type === "task.cancelled" ? "cancelled" : undefined;
         }
         break;
       }
@@ -301,7 +362,7 @@ export function deriveTown(state: Pick<StoreState, "events">): TownModel {
   const next = new Map<number, number>();
   for (const t of list) {
     t.stage = stages.get(t.id) ?? 1;
-    t.zone = LAYOUT.zones.indexOf(zoneForStage(t.stage)) + 1;
+    t.zone = Math.min(t.stage, districts.length);
     t.slot = next.get(t.zone) ?? 0;
     next.set(t.zone, t.slot + 1);
   }
@@ -333,14 +394,4 @@ export function deriveTown(state: Pick<StoreState, "events">): TownModel {
     goalId, goalStatus, startedMs: started, finishedMs: finished, tasks: list, zones,
     workers: [...workers.values()], circuitOpen, deadJobs: dead.size, retries, focusTaskId: focus,
   };
-}
-
-/** No goal yet: still show the idle workers (worker.started events) so the plaza is not empty. */
-function deriveWorkersOnly(events: TownEvent[]): TownModel {
-  const ids = new Set<string>();
-  for (const e of events) {
-    if (e.type === "worker.started") ids.add(str(e.payload.worker));
-    if (e.type === "worker.killed") ids.delete(str(e.payload.worker));
-  }
-  return { ...EMPTY_MODEL, workers: [...ids].map((id) => ({ id, taskId: null, jobId: null, gone: false })) };
 }

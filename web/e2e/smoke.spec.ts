@@ -34,6 +34,7 @@ async function openTown(page: Page, snap = snapshot()): Promise<Server> {
     });
   });
   await page.route("**/state", (r) => r.fulfill({ json: snap }));
+  await page.route("**/config", (r) => r.fulfill({ json: { planner: "fixed", presets: [] } }));
   await page.route("**/healthz", (r) => r.fulfill({ json: { status: "ok", live: true, sleeping: false } }));
   await page.route(/\/(chaos|dlq|tasks)\//, async (r) => {
     const req = r.request();
@@ -46,6 +47,46 @@ async function openTown(page: Page, snap = snapshot()): Promise<Server> {
 }
 
 const summary = (page: Page) => page.getByTestId("summary");
+
+test("the 3D map fits between the panels and updates counters without resetting the stream", async ({ page }) => {
+  test.setTimeout(75_000);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const server = await openTown(page);
+  const toggle = page.getByRole("button", { name: "3D", exact: true });
+  test.skip(await toggle.isDisabled(), "WebGL2 unavailable on this device");
+  await toggle.click();
+  await page.waitForFunction(() => (window.__town3d?.frames ?? 0) > 2, undefined, { timeout: 45_000 });
+  server.send(event("job.started", { worker: "worker-1", job_id: "a" }));
+  await expect(summary(page)).toContainText("(1 busy)");
+  server.send(event("job.succeeded", { worker: "worker-1", job_id: "a" }));
+  await expect(summary(page)).toContainText("1 done");
+  const canvas = await page.getByTestId("map3d").boundingBox();
+  const left = await page.locator(".panel-left").boundingBox();
+  const right = await page.locator(".panel-right").boundingBox();
+  const bar = await page.locator(".top-pill").boundingBox();
+  expect(canvas!.x).toBeGreaterThanOrEqual(left!.x + left!.width);
+  expect(canvas!.x + canvas!.width).toBeLessThanOrEqual(right!.x);
+  expect(bar!.y + bar!.height).toBeLessThanOrEqual(left!.y);
+  await page.getByRole("button", { name: "2D", exact: true }).click();
+  await expect(page.getByTestId("map").locator("canvas")).toBeVisible();
+  await expect(summary(page)).toContainText("1 done");
+  await expect.poll(() => page.evaluate(() => window.__town3d)).toBeUndefined();
+});
+
+test("renders the 2D fallback and stream controls when WebGL is unavailable", async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      return type === "2d" ? original.call(this, type, ...args) : null;
+    };
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await openTown(page);
+  await expect(page.getByRole("button", { name: "3D", exact: true })).toBeDisabled();
+  await expect(page.getByTestId("map").locator("canvas")).toBeVisible();
+  await expect(summary(page)).toContainText("3 workers");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
 
 test("draws the map and the first snapshot", async ({ page }) => {
   await openTown(page);

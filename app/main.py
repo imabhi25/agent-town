@@ -44,10 +44,16 @@ async def lifespan(app: FastAPI):
     redis, pool = app.state.redis, app.state.pool
 
     budget = CommandBudget(redis, settings.redis_monthly_limit, settings.redis_budget_guard_ratio)
-    await budget.flush()
+    if settings.live_demo:
+        await budget.flush()
     gate = SleepGate(enabled=settings.live_demo, idle_seconds=settings.idle_sleep_seconds)
     app.state.gate = gate
-    app.state.guard = GoalGuard(redis, budget, gate)
+    app.state.guard = GoalGuard(
+        redis,
+        budget if settings.live_demo else None,
+        gate,
+        daily_cap=settings.live_goals_daily_cap if settings.live_demo else 0,
+    )
     # Redis may have lost data while we were down: put back what Postgres still knows is pending.
     await reconcile(pool, redis)
 
@@ -56,9 +62,14 @@ async def lifespan(app: FastAPI):
     background = [
         asyncio.create_task(run_dispatcher(pool, redis, stop, poll, gate)),
         asyncio.create_task(run_event_publisher(pool, redis, stop, poll / 4, gate)),
-        asyncio.create_task(budget.run(stop)),
-        asyncio.create_task(run_sleeper(gate, stop)),
     ]
+    if settings.live_demo:
+        background.extend(
+            [
+                asyncio.create_task(budget.run(stop)),
+                asyncio.create_task(run_sleeper(gate, stop, pool=pool)),
+            ]
+        )
     if settings.load_generator and not settings.live_demo:
         background.append(
             asyncio.create_task(run_load_generator(pool, stop, settings.load_interval))
@@ -139,13 +150,30 @@ async def healthz(request: Request):
 
 @app.get("/stats")
 async def get_stats(request: Request):
-    return await compute_stats(request.app.state.pool, request.app.state.redis)
+    state = request.app.state
+    return await compute_stats(state.pool, state.redis, worker_ids=_embedded_ids(state))
+
+
+def _embedded_ids(state) -> list[str] | None:
+    # Embedded workers are known even while their heartbeat keys sleep or a crash's key
+    # has not yet expired. Separate worker processes still use heartbeat discovery.
+    workers = getattr(state, "workers", None)
+    return sorted(workers.tasks) if workers is not None else None
+
+
+async def _snapshot(state, up_to: str = "+") -> dict:
+    snapshot = await build_snapshot(state.pool, state.redis, up_to=up_to, worker_ids=_embedded_ids(state))
+    workers = getattr(state, "workers", None)
+    if workers is not None:
+        mock = getattr(workers.provider, "mock", workers.provider)
+        snapshot["failure_rate"] = mock.failure_rate
+    return snapshot
 
 
 @app.get("/state")
 async def get_state(request: Request):
     """The same snapshot a WebSocket client receives on connect."""
-    return await build_snapshot(request.app.state.pool, request.app.state.redis)
+    return await _snapshot(request.app.state)
 
 
 @app.websocket("/ws")
@@ -159,7 +187,7 @@ async def ws_endpoint(websocket: WebSocket):
     await state.hub.ensure_active()
     client = state.hub.register(websocket.send_json, websocket.close)
     try:
-        snapshot = await build_snapshot(state.pool, state.redis, up_to=client.join_id)
+        snapshot = await _snapshot(state, up_to=client.join_id)
         await websocket.send_json(snapshot)
         client.start()
         while True:  # we only listen for the disconnect; clients send nothing
@@ -173,7 +201,13 @@ async def ws_endpoint(websocket: WebSocket):
 @app.get("/config")
 async def public_config():
     """What the page needs to know to decide which controls to show. Nothing secret."""
-    return {"planner": settings.planner, "presets": preset_list()}
+    return {
+        "planner": settings.planner,
+        "presets": preset_list(),
+        "lease_seconds": settings.lease_seconds,
+        "flood_max": settings.flood_max,
+        "embedded_workers": settings.embedded_workers,
+    }
 
 
 def _planner_input(body: GoalIn) -> tuple[str, str | None]:
@@ -187,9 +221,11 @@ def _planner_input(body: GoalIn) -> tuple[str, str | None]:
             status_code=400,
             detail=_bad_input("Free-text goals are switched off in this demo (fixed planner)."),
         )
-    if body.prompt is None:
+    if not body.prompt or not body.prompt.strip():
         raise HTTPException(status_code=400, detail=_bad_input("Send a prompt."))
-    return body.prompt, None
+    if "\x00" in body.prompt:
+        raise HTTPException(status_code=400, detail=_bad_input("Invalid prompt."))
+    return body.prompt.strip(), None
 
 
 def _bad_input(message: str) -> str:
@@ -225,7 +261,9 @@ async def replay_dead_job(job_id: UUID, request: Request):
             status, message, headers = denial
             raise HTTPException(status_code=status, detail=message, headers=headers)
     if not await replay_dlq(request.app.state.pool, request.app.state.redis, job_id):
-        raise HTTPException(status_code=409, detail="job is not dead, nothing to replay")
+        raise HTTPException(
+            status_code=409, detail="Job is no longer dead or its goal cannot be resumed."
+        )
     return {"id": str(job_id), "status": "queued"}
 
 
@@ -248,6 +286,11 @@ async def _decide(request: Request, task_id: UUID, action, result: str):
         raise HTTPException(status_code=404, detail="task not found") from None
     except goals.NotAwaitingApproval as e:
         raise HTTPException(status_code=409, detail=f"task is {e}, not awaiting approval") from None
+    # An approval can arrive hours after the live demo went to sleep. Wake the dispatcher
+    # and publisher after commit for both outcomes, without spending another goal token.
+    gate = getattr(request.app.state, "gate", None)
+    if gate is not None:
+        gate.touch()
     return {"id": str(task_id), "status": result}
 
 
@@ -290,8 +333,20 @@ async def create_job(
 
     A repeated Idempotency-Key returns the original job instead of creating a duplicate.
     """
-    if not idempotency_key:
+    if not idempotency_key or not idempotency_key.strip():
         raise HTTPException(status_code=400, detail="Idempotency-Key header required")
+    if body.type in {"planner", "task"} or idempotency_key.startswith(("planner:", "task:")):
+        raise HTTPException(status_code=400, detail="Reserved for goal jobs. Use POST /goals.")
+    if not isinstance(body.payload.get("prompt", ""), str):
+        raise HTTPException(status_code=400, detail="prompt must be text")
+    if "\x00" in body.type:
+        raise HTTPException(status_code=400, detail="Invalid job type")
+    guard = getattr(request.app.state, "guard", None)
+    if settings.live_demo and guard is not None:
+        denial = await guard.check_chaos(request)
+        if denial is not None:
+            status, message, headers = denial
+            raise HTTPException(status_code=status, detail=message, headers=headers)
 
     pool: asyncpg.Pool = request.app.state.pool
     try:
@@ -303,9 +358,10 @@ async def create_job(
                 await add_event(conn, "job.created", {"job_id": str(created["id"])})
     except MockFieldRejected as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
+    except (asyncpg.UntranslatableCharacterError, asyncpg.InvalidTextRepresentationError):
+        raise HTTPException(status_code=400, detail="Invalid JSON job data") from None
     if created is None:
         return {"id": str(existing["id"]), "status": existing["status"], "duplicate": True}
-    guard = getattr(request.app.state, "guard", None)
     if guard is not None:
         guard.touch()
     return {"id": str(created["id"]), "status": "queued", "duplicate": False}

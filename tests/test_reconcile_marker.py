@@ -24,7 +24,7 @@ async def test_a_flush_removes_the_marker_so_the_lost_job_is_requeued(client, po
     await reconcile(pool, redis)
     assert await reconcile_if_needed(pool, redis) is None
 
-    await redis.flushall()  # Redis loses the job's message and the marker
+    await redis.flushdb()  # Redis loses the job's message and the marker
     assert (await reconcile_if_needed(pool, redis))["jobs"] == 1
     assert (
         await pool.fetchval(
@@ -44,7 +44,7 @@ async def test_a_flush_during_reconcile_leaves_the_marker_unset(client, pool, re
 
     async def read_then_wipe(r):
         present = await real(r)  # sees the job in the stream...
-        await r.flushall()  # ...which is then lost
+        await r.flushdb()  # ...which is then lost
         return present
 
     monkeypatch.setattr(rec, "_job_ids_in_redis", read_then_wipe)
@@ -82,7 +82,7 @@ async def test_running_workers_recover_jobs_after_redis_loses_everything(client,
         # mark the outbox rows published without the XADD, then wipe.
         ids = [await _make_job(client, f"k{i}") for i in range(5)]
         await pool.execute("UPDATE outbox SET published_at = now()")
-        await redis.flushall()
+        await redis.flushdb()
 
         async def dispatch_until_done() -> None:
             while await pool.fetchval(

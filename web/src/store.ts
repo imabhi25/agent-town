@@ -14,6 +14,26 @@ import type { ServerMessage, Snapshot, TownEvent } from "./types";
 
 export const MAX_EVENTS = 500;
 
+/** Only apply changes not already present in the database snapshot. Stream IDs are
+ * millisecond/sequence pairs, while Postgres IDs can commit out of order. */
+export function snapshotIncludes(snapshot: Snapshot) {
+  const ids = new Set(snapshot.reflected_event_ids);
+  for (const e of snapshot.events) ids.add(e.id);
+  const [time, seq] = snapshot.last_event_id.split("-").map(Number);
+  return (e: TownEvent) => {
+    if (ids.has(e.id)) return true;
+    if (!time && !seq) return false;
+    const [t, s] = e.stream_id.split("-").map(Number);
+    return t < time || (t === time && s <= seq);
+  };
+}
+
+export function liveChanges(snapshot: Snapshot | null | undefined, events: TownEvent[]) {
+  if (!snapshot) return events;
+  const included = snapshotIncludes(snapshot);
+  return events.filter((e) => !included(e));
+}
+
 export interface StoreState {
   snapshot: Snapshot | null;
   events: TownEvent[]; // sorted by (ts, id), newest last, at most MAX_EVENTS

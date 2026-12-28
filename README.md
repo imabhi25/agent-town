@@ -10,7 +10,7 @@ A fault-tolerant distributed job engine with crash recovery, retries, dead-lette
 
 ![Demo: a goal runs on the city map, a worker is killed mid-job, another worker reclaims the job, and the goal finishes after approval](docs/demo.gif)
 
-_A goal planned by the mock planner, a worker killed mid-job and its job reclaimed by another worker via `XAUTOCLAIM`, then a human approval, rendered on the interactive 3D town (Three.js, with a toggleable 2D PixiJS map). Recorded locally with shortened leases and played at 1.2x; re-record with [web/scripts/record-demo.mjs](web/scripts/record-demo.mjs)._
+_A worker stops while planning a weekend in Lisbon. Another worker reclaims its job with `XAUTOCLAIM`, then a human approves the final task. This [local recording](web/scripts/record-demo.mjs) uses the mock planner, a 2.5-second lease and 1.2× playback._
 
 ---
 
@@ -32,11 +32,15 @@ the README and the data disagree.
 
 ## Live demo
 Visit [agent-town-delta.vercel.app](https://agent-town-delta.vercel.app) ([how it is hosted](docs/DEPLOY.md)).
-The site opens immediately on a recorded trace from the real engine so it works while the free
-backend sleeps, and switches to live when the backend wakes (a GitHub Actions cron pings it every
-10 minutes; if it is asleep anyway, a calm wake-up timer is shown while it boots). In live mode,
-click **Run Chaos Demo** for a 1-click guided crash-and-recovery walkthrough, or open the **Chaos & DLQ**
-tab to kill workers, break the provider, and flood the queue yourself.
+The site plays a recorded run while the backend wakes. It switches to **Live** automatically
+unless you have already chosen or paused a recording. In Live, click **Run Chaos Demo** to
+interrupt a worker during a task. Watch another worker reclaim that task, then approve the
+highlighted step in **Blueprint**. Open **Task results** on the completed goal to read the outputs.
+The **Chaos & DLQ** tab also lets you adjust mock failures, flood the queue and replay dead jobs.
+
+The public demo is shared. Use sample data. Other visitors can see goals, inspect outputs and
+act on approvals. The page remembers the last goal ID for this tab so a reload can restore the
+right workflow even if a newer one has arrived. Recorded presets run locally in the browser.
 
 ## Architecture
 ```mermaid
@@ -56,9 +60,10 @@ flowchart LR
   ES --> H[WebSocket hub<br/>batched ~15/s per client]
   H -- /ws --> U
 ```
-Planner: prompt, Gemini (JSON schema, validated with Pydantic, retry once, fallback plan) or the
-mock planner, then a task DAG. A task is queued only when its dependencies succeeded; a task that
-needs approval waits for a click.
+Live presets use a fixed task graph and mock workers on either planner setting. With
+`PLANNER=gemini`, free text goes through a schema-validated planner. It retries an invalid
+response once, then uses a fallback graph. Missing credentials, exhausted quota and temporary
+planner outages use the mock planner. Each task waits for its dependencies and any required approval.
 
 > **Architecture & Design Trade-offs:** See [**DECISIONS.md**](DECISIONS.md) for the full engineering log behind the transactional outbox, Redis sorted-set retries, heartbeat/`XAUTOCLAIM` + fencing-token lease invariants, rate-limit protection, and bugs caught by testing and TLA+ model checking.
 
@@ -201,33 +206,38 @@ The backend reads these environment variables (`.env.example` has them all; host
 
 | Variable | Default | What it does |
 |---|---|---|
-| `PLANNER` | `fixed` | `fixed`: a goal is planned from a preset id into a built-in task graph, with no LLM, no key and no quota; free text gets a 400 and the web app hides the box. `gemini`: the real planner (validated, retried once, fallback plan), mock planner without a key |
+| `PLANNER` | `fixed` | `fixed` offers live presets without a key. `gemini` also accepts free text and uses the mock planner when no key is set. |
 | `DATABASE_URL`, `REDIS_URL` | local compose | Postgres and Redis |
 | `GEMINI_API_KEY`, `GEMINI_DAILY_CAP` | empty, `50` | Only used when `PLANNER=gemini`; server-side only |
 | `LIVE_DEMO`, `CORS_ORIGINS`, `LIVE_GOALS_DAILY_CAP` | off | The public-demo profile and its limits |
 
 ## Run it
-Backend (needs Postgres and Redis; Docker Compose provides both):
+Use disposable Postgres and Redis databases for tests and benchmarks. The commands below use
+Docker Compose and Python 3.12. Run the checks before starting the development server.
 ```bash
 cp .env.example .env
 docker compose up -d postgres redis
-pip install -e ".[dev]"
-EMBEDDED_WORKERS=true uvicorn app.main:app --reload     # API + workers in one process
+pip install -e ".[dev]" -c requirements.lock
 pytest && ruff check .
+EMBEDDED_WORKERS=true uvicorn app.main:app --reload     # API + workers in one process
 ```
-Frontend:
+In a second terminal, use Node.js 22.13+ or 24 and install Chromium for the browser tests.
 ```bash
 cd web && npm ci
-npm run dev                  # http://localhost:5173, talks to http://localhost:8000
+npx playwright install chromium
 npm test && npm run e2e      # unit/component tests, Playwright against a mock WebSocket
-npm run e2e:fullstack        # Playwright against the real backend (wipes the local DB!)
+npm run dev                  # http://localhost:5173, talks to http://localhost:8000
 ```
-`e2e:fullstack` starts the real API with embedded workers (`scripts/e2e_backend.py`: mock planner,
-short leases) and the built page, then drives a typed goal through planning, workers and approval,
-kills a worker mid-job and waits for another worker to reclaim it, and floods mock jobs. Each test
-checks the result through the API (`GET /goals/{id}`, `GET /state`), not only on the map. CI runs it
-on every PR next to pytest, the chaos campaign and the mocked-socket Playwright tests.
-Other tools:
+
+Stop any server using the test databases before running `npm run e2e:fullstack` from `web/`.
+It clears the local job tables and selected Redis database, then launches the real API and workers
+with a mock planner. The tests verify approval after a reload, recovery after a worker dies, and a
+flood of mock jobs through both the browser and the API. Set `E2E_API_PORT` if 8000 is occupied or
+`CHROMIUM_PATH` to use an installed Chromium.
+
+Tests and reset tools refuse inherited remote service URLs. To select disposable services explicitly,
+export `TEST_DATABASE_URL` and `TEST_REDIS_URL` in the shell. The full-stack tests and k6 script
+require loopback addresses even with these overrides. Run the following from the repository root.
 ```bash
 python scripts/demo_chaos.py --reset --jobs 500      # kill workers mid-job, check every job ends with one stored result
 python scripts/record_trace.py --reset               # re-record the four preset traces (wipes the DB!)
@@ -236,8 +246,8 @@ python scripts/bench_engine.py --reset              # engine benchmark (wipes th
 bench/run.sh burst 8 2000                            # older k6 API benchmark (wipes the DB!), see docs/benchmarks.md
 python scripts/secret_scan.py                        # the CI secret scan
 ```
-The mock LLM (`app/providers/mock_llm.py`) is used for tests, CI, floods and chaos, so none of the
-above spends API quota. Real Gemini is used only for the planner and capped worker calls.
+Tests, floods, benchmarks and guided chaos runs use the mock provider and spend no Gemini quota.
+The process campaign and engine benchmark also need `redis-server` on the path for their private instance.
 
 ## Design decisions
 Each step's reasoning is in [DECISIONS.md](DECISIONS.md). The ones worth discussing:

@@ -81,6 +81,43 @@ function setup(opts: { traces?: Record<string, Trace>; submit?: (p: string) => {
 }
 
 describe("Controller", () => {
+  it("keeps a paused trace or selected speed when the server wakes", async () => {
+    for (const action of ["pause", "speed"]) {
+      const s = setup();
+      await s.ctl.init();
+      if (action === "pause") s.ctl.pause();
+      else s.ctl.setSpeed(2);
+      await s.backendComesUp();
+      expect(s.ctl.getUi().mode).toBe("recorded");
+      expect(s.sockets).toHaveLength(0);
+    }
+  });
+
+  it("does not reset a live stream when Live is clicked again", async () => {
+    const s = setup();
+    await s.backendComesUp();
+    const epoch = s.store.state.epoch;
+    s.ctl.goLive();
+    expect(s.sockets).toHaveLength(1);
+    expect(s.store.state.epoch).toBe(epoch);
+  });
+
+  it("ignores a pending index or trace after disposal", async () => {
+    const s = setup();
+    const pending = s.ctl.init();
+    s.ctl.dispose();
+    await pending;
+    expect(s.ctl.getUi().presets).toHaveLength(0);
+    s.hold();
+    const second = s.ctl.init();
+    await s.flush();
+    s.ctl.dispose();
+    s.loads[0].resolve();
+    await second;
+    s.tick(100);
+    expect(s.ids()).toEqual([]);
+  });
+
   it("starts on the first recorded preset, playing, with no backend", async () => {
     const s = setup();
     await s.ctl.init();
@@ -232,6 +269,17 @@ describe("Controller", () => {
     await s.ctl.submitPrompt("x");
     expect(s.ctl.getUi().notice).toBe(`Daily live-goal cap reached. ${TOO_MANY}`);
     expect(s.ctl.getUi().mode).toBe("live"); // stays live; presets are one click away
+  });
+
+  it("shows the submitted goal before the POST resolves and ignores a late response after switching", async () => {
+    const s = setup({ submit: () => ({ ok: true, status: 201, message: "", goalId: "g1" }) });
+    await s.ctl.init();
+    await s.backendComesUp();
+    const response = s.ctl.submitPrompt("  plan a trip ");
+    expect(s.ctl.getUi().goal).toEqual({ prompt: "plan a trip", id: null });
+    await s.ctl.goRecorded();
+    await response;
+    expect(s.ctl.getUi().goal).toBeUndefined();
   });
 
   it("keeps the chosen speed across presets", async () => {

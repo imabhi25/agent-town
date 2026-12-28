@@ -91,7 +91,8 @@ test("runs the full 1-click Guided Chaos Demo in live mode (desktop and mobile)"
     ev("task.queued", { goal_id: "g-chaos", task_id: "t1", job_id: "j1" }),
     ev("job.started", { job_id: "j1", worker: "worker-1" }),
   );
-  await expect.poll(() => server.posts.map((p) => p.url)).toContain("/chaos/kill");
+  await expect.poll(() => server.posts.find((p) => p.url === "/chaos/kill")?.body)
+    .toEqual({ worker_id: "worker-1", expected_job_id: "j1" });
   await expect(page.getByTestId("recovery-timer")).toContainText("XAUTOCLAIM lease");
   await expect(banner).toContainText("Researcher");
 

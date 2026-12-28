@@ -242,7 +242,7 @@ function Building({ task, slot, color }: { task: TaskView; slot: SlotSpec; color
           ) : task.status === "retrying" ? (
             <RetryLabel task={task} />
           ) : task.status === "dead" ? (
-            <span>DLQ · paused</span>
+            <span>{task.stoppedReason || "DLQ · paused"}</span>
           ) : (
             <span>Approval needed</span>
           )}
@@ -263,6 +263,13 @@ export function workSpot(zone: number, slot: SlotSpec): { x: number; z: number; 
 
 function Worker({ view, model, order, onTap }: { view: WorkerView; model: TownModel; order: number; onTap?: (id: string) => void }) {
   const group = useRef<THREE.Group>(null);
+  const [hover, setHover] = useState(false);
+  const tag = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!hover || !onTap) return;
+    document.body.style.cursor = "pointer";
+    return () => { document.body.style.cursor = ""; };
+  }, [hover, onTap]);
   const arm = useRef<THREE.Group>(null);
   const spark = useRef<THREE.Mesh>(null);
   const walker = useRef<Walker | null>(null);
@@ -284,6 +291,7 @@ function Worker({ view, model, order, onTap }: { view: WorkerView; model: TownMo
     const g = group.current;
     if (!g) return;
     const arrived = !w.moving && spot !== null && w.target === node;
+    tag.current?.classList.toggle("marker", !hover && !arrived);
     offset.current = ease(offset.current, arrived ? 1 : 0, dt, 6);
     const o = offset.current;
     const x = spot ? w.x + (spot.x - w.x) * o : w.x;
@@ -309,8 +317,8 @@ function Worker({ view, model, order, onTap }: { view: WorkerView; model: TownMo
         e.stopPropagation();
         onTap?.(view.id);
       }}
-      onPointerOver={() => onTap && (document.body.style.cursor = "pointer")}
-      onPointerOut={() => (document.body.style.cursor = "")}
+      onPointerOver={() => setHover(true)}
+      onPointerOut={() => setHover(false)}
     >
       <mesh position={[0, 0.5, 0]} castShadow>
         <boxGeometry args={[0.54, 0.5, 0.4]} />
@@ -345,21 +353,23 @@ function Worker({ view, model, order, onTap }: { view: WorkerView; model: TownMo
       <mesh ref={spark} geometry={GEO.spark} position={[0.33, 0.3, 0.45]} visible={false}>
         <meshStandardMaterial color="#fbbf24" emissive="#f59e0b" emissiveIntensity={2} toneMapped={false} />
       </mesh>
-      {/* Figma-style colored cursor nametag: stair-stepped by slot inside each district so adjacent workers never overlap */}
+      {/* The pads are close together. Expand the marker into a name at the
+          assigned building or when inspecting a worker in the plaza. */}
       <Html
         position={[0, view.taskId ? 2.1 + ((task?.slot ?? order) % 3) * 0.55 : 1.48 + (order % 4) * 0.38, 0]}
         center
         zIndexRange={[12, 0]}
       >
         <span
-          className={view.taskId ? "worker-tag" : "worker-tag idle"}
+          ref={tag}
+          className="worker-tag"
           style={{ background: tagColor }}
-          title={`${agentLabel(view.id, task?.role)} (click to kill)`}
+          title={agentLabel(view.id, task?.role) + (onTap ? " (click to stop)" : "")}
         >
           <svg width="9" height="9" viewBox="0 0 12 12" aria-hidden="true">
             <path d="M1 1l4 10 1.8-4.2L11 5 1 1z" fill="currentColor" />
           </svg>
-          {agentLabel(view.id, task?.role)}
+          <span>{agentLabel(view.id, task?.role)}</span>
         </span>
       </Html>
     </group>

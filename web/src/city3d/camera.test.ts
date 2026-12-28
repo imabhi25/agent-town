@@ -1,7 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { AZIMUTH, cameraPosition, ELEVATION, fitDistance, zoomRange } from "./camera";
+import { AZIMUTH, cameraPosition, ELEVATION, fitDistance, fitFrame, FOV, zoomRange } from "./camera";
 
 describe("camera fit", () => {
+  it.each([[298, 238], [449, 646], [865, 778], [1345, 628]])(
+    "keeps the whole projected board inside the visible %ix%i canvas",
+    async (width, height) => {
+      const { PerspectiveCamera, Vector3 } = await import("three");
+      const cam = new PerspectiveCamera(FOV, width / height, 0.5, 600);
+      const { distance, shiftY } = fitFrame(34, 32, width / height);
+      cam.position.set(...cameraPosition(distance));
+      cam.lookAt(0, 0, 0);
+      cam.setViewOffset(width, height, 0, shiftY * height, width, height);
+      cam.updateMatrixWorld(true);
+      const corners = [-17, 17].flatMap((x) => [-16, 16].map((z) => new Vector3(x, -0.6, z).project(cam)));
+      const ys = corners.map((c) => c.y);
+      expect(Math.max(...ys) + Math.min(...ys)).toBeCloseTo(0);
+      for (const p of corners) {
+        expect(Math.abs(p.y)).toBeLessThan(0.87);
+        expect(Math.abs(p.x)).toBeLessThan(0.94);
+        expect(Math.abs(p.z)).toBeLessThan(1);
+      }
+    },
+  );
+
   it("fits the town at a sensible distance on a 16:9 map", () => {
     const d = fitDistance(27, 26, 1066 / 600);
     expect(d).toBeGreaterThan(25);

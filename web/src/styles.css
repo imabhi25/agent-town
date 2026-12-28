@@ -75,7 +75,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 /* Full-viewport architectural workspace */
 .workspace {
   position: relative;
-  width: 100vw;
+  width: 100%;
   height: 100vh;
   overflow: hidden;
 }
@@ -99,6 +99,12 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 .map canvas { display: block; width: 100% !important; height: 100% !important; }
 .loading3d { position: absolute; inset: 0; display: grid; place-items: center; }
+
+/* Both renderers measure the actual, unobstructed canvas. Keep the zoom controls
+   outside it so changing the viewport never moves a district behind a panel. */
+@media (min-width: 961px) {
+  .map { position: absolute; inset: 62px 270px 60px 305px; width: auto; height: auto; }
+}
 
 /* Top floating frosted pill bar */
 .top-pill {
@@ -227,6 +233,24 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   gap: 8px;
 }
 .brand-sub { margin: 2px 0 0; font-size: 0.74rem; color: var(--muted); }
+.proof {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  justify-content: space-between;
+  gap: 5px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 0.72rem;
+  color: #475569;
+  text-decoration: none;
+}
+.proof b { color: var(--ink); font-size: 0.84rem; }
+.proof span:nth-child(3) b { color: #15803d; }
+.proof-link { grid-column: 1 / -1; display: flex; justify-content: space-between; }
+.proof-link strong { color: var(--violet-hover); }
+.proof-link svg { vertical-align: -1px; }
+.proof:hover strong { text-decoration: underline; }
 .mode-chip {
   font-size: 0.7rem;
   font-weight: 600;
@@ -276,6 +300,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 .count-badge.bad { background: #fee2e2; color: #b91c1c; }
 
+.tab-body[hidden] { display: none; }
 .tab-body {
   display: flex;
   flex-direction: column;
@@ -283,6 +308,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   min-height: 0;
   flex: 1;
   overflow-y: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding-right: 2px;
 }
 
@@ -301,6 +328,10 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   color: var(--violet);
 }
 .goal-text { margin: 2px 0 0; font-size: 0.82rem; font-weight: 600; line-height: 1.35; }
+.task-results { margin-top: 8px; font-size: 0.78rem; line-height: 1.45; }
+.task-results summary { cursor: pointer; font-weight: 700; color: var(--violet); }
+.task-results > div { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.task-results p { margin: 3px 0; white-space: pre-wrap; }
 
 .subhead { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; }
 .chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -332,8 +363,9 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   border: 1px solid #e4e4f0;
 }
 .prompt label { display: grid; gap: 5px; font-size: 0.76rem; font-weight: 600; }
-.prompt-row { display: flex; gap: 5px; }
-.prompt-row input { flex: 1; min-width: 0; padding: 5px 7px; font-size: 0.73rem; }
+.prompt, .prompt label, .subpanel { grid-template-columns: minmax(0, 1fr); }
+.prompt-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+.prompt-row input, .prompt-row select { width: 100%; min-width: 0; padding: 5px 7px; font-size: 0.73rem; }
 .prompt-row button { flex: none; padding: 4px 8px; font-size: 0.75rem; min-height: 29px; }
 .prompt-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .example-chip {
@@ -404,7 +436,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   display: grid;
   gap: 8px;
 }
-.control-block label { display: grid; gap: 4px; font-size: 0.76rem; font-weight: 600; }
+.control-block label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 0.76rem; font-weight: 600; }
+.control-block select { max-width: 100%; }
 .control-block input[type="range"] { padding: 0; min-height: 20px; border: none; background: transparent; accent-color: var(--violet); }
 .control-block input[type="number"] { width: 70px; }
 .row.compact { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0; }
@@ -421,15 +454,24 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   width: 250px;
   max-height: calc(100vh - 84px);
   overflow-y: auto;
+  overflow-wrap: anywhere;
   display: grid;
   gap: 10px;
 }
 .blueprint { padding: 12px; display: grid; gap: 10px; }
-.blueprint-head { display: flex; justify-content: space-between; align-items: center; }
+.blueprint-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; flex-wrap: wrap; }
+.demo-planner {
+  padding: 2px 5px;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: #5b21b6;
+  background: var(--violet-soft);
+}
 .blueprint-count {
   font-size: 0.72rem;
   font-weight: 700;
-  padding: 2px 8px;
+  padding: 2px 6px;
   border-radius: 999px;
   background: #f1f5f9;
   color: var(--ink);
@@ -511,7 +553,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   0%, 100% { box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.25); }
   50% { box-shadow: 0 0 0 6px rgba(124, 58, 237, 0.42); }
 }
-.spotlight, .approvals.spotlight .card {
+.spotlight, .approvals .card.spotlight {
   border-color: var(--violet) !important;
   animation: spotlight-pulse 1.6s ease-in-out infinite;
 }
@@ -539,6 +581,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   pointer-events: none;
 }
 .toast-stack > * { pointer-events: auto; }
+.toast-notice { display: flex; align-items: center; gap: 8px; justify-content: space-between; overflow-wrap: anywhere; }
+.toast-notice button { font-size: 1rem; line-height: 1; min-width: 28px; }
 
 .demo-toast {
   padding: 9px 12px;
@@ -593,14 +637,16 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   font-size: 0.8rem;
 }
 
-/* Bottom floating frosted-white stats pill (strictly single-line) */
+/* Let status segments wrap together so pending approvals always remain visible. */
 .bottom-bar {
   position: fixed;
   bottom: 14px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
-  max-width: calc(100vw - 610px);
+  width: max-content;
+  max-width: calc(100vw - 590px);
+  margin-left: 17px;
   pointer-events: none;
 }
 .stats-pill {
@@ -613,9 +659,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   box-shadow: var(--shadow);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.76rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: center;
+  line-height: 1.4;
   pointer-events: auto;
 }
 .stats-pill .stat-seg { white-space: nowrap; display: inline-block; }
@@ -670,6 +715,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   pointer-events: none;
 }
 .label3d.zone { flex-direction: row; align-items: center; gap: 5px; }
+.label3d.zone strong { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .label3d .done-check { font-size: 10px; color: var(--green); font-weight: 700; }
 .lot-title3d { max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .label3d.small { font-size: 10px; padding: 2px 7px; font-weight: 600; }
@@ -690,10 +736,20 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
   pointer-events: none;
 }
-.worker-tag.idle {
-  padding: 1px 5px;
-  font-size: 8.5px;
-  opacity: 0.92;
+.worker-tag span { max-width: 104px; overflow: hidden; text-overflow: ellipsis; }
+.worker-tag.marker { padding: 2px; border: 1px solid white; }
+.worker-tag.marker span { display: none; }
+
+@media (min-width: 961px) and (max-width: 1160px) {
+  .panel-left, .panel-right { top: 65px; }
+  .panel-right { max-height: calc(100vh - 130px); }
+  .stats-pill { font-size: 0.7rem; padding-inline: 9px; }
+  .label3d.zone { font-size: 10px; padding: 2px 5px; }
+  .label3d.zone strong { max-width: 72px; }
+}
+@media (min-width: 961px) and (max-height: 480px) {
+  .panel-left { overflow-y: auto; }
+  .tab-body { flex: none; overflow-y: visible; }
 }
 
 /* Responsive mobile/tablet layout: clean stack with zero horizontal overflow */
@@ -701,8 +757,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   .workspace {
     height: auto;
     min-height: 100vh;
-    overflow-x: hidden;
-    overflow-y: visible;
+    overflow: visible;
     padding: 10px;
     display: flex;
     flex-direction: column;
@@ -722,26 +777,34 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     width: 100%;
     min-width: 0;
   }
-  .town-workspace {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    height: auto;
+  .toast-stack:empty { display: none; }
+  .town-workspace, .panel-left { display: contents; }
+  .brand {
+    order: -1;
+    padding: 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
   }
+  .proof { font-size: 0.8rem; }
+  .proof b { font-size: 0.94rem; }
   .canvas-layer {
     position: relative;
     inset: auto;
-    height: 320px;
+    height: clamp(280px, 76vw, 420px);
     border-radius: 14px;
     border: 1px solid var(--line);
     background: rgba(255, 255, 255, 0.55);
     overflow: hidden;
     order: 1;
   }
+  .map { position: absolute; inset: 40px 0 0; height: auto; }
   .bottom-bar {
     position: static;
     transform: none;
+    width: 100%;
     max-width: 100%;
+    margin: 0;
     order: 2;
   }
   .stats-pill {
@@ -757,23 +820,25 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     max-width: 100%;
   }
   .zoom-controls {
-    position: static;
-    align-self: flex-end;
-    order: 3;
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    bottom: auto;
   }
-  .panel-left {
-    position: static;
-    width: 100%;
-    height: auto;
-    max-height: none;
+  .tabs, .tab-body {
     order: 4;
   }
+  .tab-body { flex: none; overflow: visible; padding: 0; }
+  .prompt-row input, .prompt-row select { font-size: 1rem; }
+  .prompt-row button { padding-inline: 14px; min-height: 38px; }
+  .event-stream-wrap { max-height: 260px; }
   .panel-right {
     position: static;
     width: 100%;
     max-height: none;
     order: 5;
   }
+  .panel-right:has(.inline-approval, .approvals) { order: 3; }
   .label3d.zone {
     font-size: 9px;
     padding: 1px 5px;
@@ -783,13 +848,18 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .worker-tag.idle {
-    font-size: 7.5px;
-    padding: 1px 4px;
-  }
+  .worker-tag.marker { display: none; }
+}
+
+@media (max-width: 520px) {
+  /* The Blueprint below the map keeps the full task and worker names. */
+  .worker-tag, .label3d.small.running { display: none; }
+  .label3d.zone { font-size: 10px; gap: 3px; }
+  .label3d.zone strong { max-width: 64px; }
+  .label3d.zone .zone-dot { width: 6px; height: 6px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto; }
-  .spotlight, .approvals.spotlight .card { animation: none; }
+  .spotlight, .approvals .card.spotlight { animation: none; }
 }

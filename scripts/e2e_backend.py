@@ -13,15 +13,17 @@ cannot delete the live demo's data.
 
 import asyncio
 import os
-import sys
-from urllib.parse import urlparse
+
+from app.scratch import check_local, disposable_url
 
 # The settings are read when app.config is imported, so main() sets these before importing the
-# app. setdefault: a caller can still override any of them from the environment.
+# app. Always use the local mock profile, even in a shell configured for a real provider.
 E2E_ENV = {
     "PLANNER": "gemini",  # accepts typed goals ...
     "GEMINI_API_KEY": "",  # ... and with no key the mock planner plans them: offline, no quota
     "EMBEDDED_WORKERS": "true",  # the chaos panel kills and starts workers inside the API
+    "LIVE_DEMO": "false",
+    "LOAD_GENERATOR": "false",
     "WORKER_COUNT": "3",
     # A goal's task takes TASK_BUILD_SECONDS (the building rises in steps); long enough for the
     # test to catch a worker inside one and kill it. Other mock jobs (the flood) take 0.5-1 s.
@@ -37,14 +39,6 @@ E2E_ENV = {
 }
 
 TABLES = "TRUNCATE goals, tasks, jobs, job_outputs, outbox, events CASCADE"
-LOCAL = {"localhost", "127.0.0.1", "::1"}
-
-
-def check_local(url: str) -> None:
-    """Exit unless the URL points at this machine."""
-    host = urlparse(url).hostname
-    if host not in LOCAL:
-        sys.exit(f"e2e_backend: refusing to reset {host!r}; it only wipes a localhost database")
 
 
 async def reset() -> None:
@@ -53,6 +47,8 @@ async def reset() -> None:
     from app.config import settings
     from app.db import create_pool
 
+    settings.database_url = disposable_url("DATABASE_URL", settings.database_url)
+    settings.redis_url = disposable_url("REDIS_URL", settings.redis_url)
     check_local(settings.database_url)
     check_local(settings.redis_url)
     pool = await create_pool()
@@ -68,8 +64,7 @@ async def reset() -> None:
 
 
 def main() -> None:
-    for key, value in E2E_ENV.items():
-        os.environ.setdefault(key, value)
+    os.environ.update(E2E_ENV)
     import uvicorn
 
     asyncio.run(reset())

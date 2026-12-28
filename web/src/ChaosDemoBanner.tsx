@@ -1,9 +1,10 @@
 // Slim floating top-center toast over the canvas when the Guided Chaos Demo is active.
-import { HOSTED_LEASE_S, LOCAL_LEASE_S, isDemoActive, type DemoState, type DemoStep } from "./chaosDemo";
+import { LOCAL_LEASE_S, isDemoActive, type DemoState, type DemoStep } from "./chaosDemo";
 import { formatWorkerName } from "./eventFeed";
 
 interface Props {
   demo: DemoState;
+  leaseSeconds?: number;
   onCancel: () => void;
   onReset: () => void;
   onRunAgain: () => void;
@@ -37,19 +38,15 @@ function stepStatus(current: DemoStep, index: number): "done" | "active" | "pend
   return "pending";
 }
 
-function recoveryCallout(elapsed: number): string {
-  if (elapsed <= LOCAL_LEASE_S) {
-    const left = Math.max(0, Math.ceil(LOCAL_LEASE_S - elapsed));
+function recoveryCallout(elapsed: number, lease: number): string {
+  if (elapsed <= lease) {
+    const left = Math.max(0, Math.ceil(lease - elapsed));
     return `XAUTOCLAIM lease: ~${left}s left (${elapsed.toFixed(1)}s)`;
-  }
-  if (elapsed <= HOSTED_LEASE_S) {
-    const left = Math.max(0, Math.ceil(HOSTED_LEASE_S - elapsed));
-    return `Hosted 45s lease: ~${left}s left (${elapsed.toFixed(1)}s)`;
   }
   return `Waiting for XAUTOCLAIM sweep (${elapsed.toFixed(1)}s elapsed)`;
 }
 
-export function ChaosDemoBanner({ demo, onCancel, onReset, onRunAgain, onSwitchToLive }: Props) {
+export function ChaosDemoBanner({ demo, leaseSeconds = LOCAL_LEASE_S, onCancel, onReset, onRunAgain, onSwitchToLive }: Props) {
   if (demo.step === "idle") return null;
 
   if (demo.step === "prompt_live") {
@@ -110,15 +107,15 @@ export function ChaosDemoBanner({ demo, onCancel, onReset, onRunAgain, onSwitchT
 
       <div className="demo-body" aria-live="polite">
         {demo.step === "submitting" && (
-          <p>Submitting sample goal (<code>chaos-recovery</code> preset, mock planner)…</p>
+          <p>Submitting sample goal (<code>chaos-recovery</code> preset, fixed planner)…</p>
         )}
         {demo.step === "waiting_job" && (
-          <p>Goal planned — waiting for a worker to pick up a task so we can kill it mid-job…</p>
+          <p>Goal submitted — waiting for a worker to pick up a task so we can stop it mid-job…</p>
         )}
         {demo.step === "recovering" && (
           <div className="demo-recovering">
             <span className="recovery-timer" data-testid="recovery-timer">
-              {recoveryCallout(demo.elapsedRecoverySeconds)}
+              {recoveryCallout(demo.elapsedRecoverySeconds, leaseSeconds)}
             </span>
             <p>
               Killed <strong>{formatWorkerName(demo.killedWorker ?? "")}</strong> mid-job. Pending until heartbeat expires, then another agent reclaims via <code>XAUTOCLAIM</code>.
@@ -141,9 +138,9 @@ export function ChaosDemoBanner({ demo, onCancel, onReset, onRunAgain, onSwitchT
         {demo.step === "finishing" && <p>Approved! Running the final task to completion…</p>}
         {demo.step === "complete" && (
           <p>
-            {demo.statusNote
-              ? demo.statusNote
-              : `Demo complete — ${demo.killedWorker ? formatWorkerName(demo.killedWorker) : "agent"} paused mid-job, reclaimed by ${demo.reclaimedBy ? formatWorkerName(demo.reclaimedBy) : "another agent"} in ${demo.recoverySeconds?.toFixed(1) ?? "?"}s, and approved. 0 lost jobs, 1 stored result per task.`}
+            {demo.statusNote || (demo.killedWorker && demo.reclaimedBy && demo.recoverySeconds !== null
+              ? `Demo complete — ${formatWorkerName(demo.killedWorker)} paused mid-job, reclaimed by ${formatWorkerName(demo.reclaimedBy)} in ${demo.recoverySeconds.toFixed(1)}s, and approved.`
+              : "Goal complete. No worker recovery was observed.")}
           </p>
         )}
         {demo.step === "error" && <p role="alert">{demo.error}</p>}

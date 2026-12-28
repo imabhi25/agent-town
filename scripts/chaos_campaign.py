@@ -44,7 +44,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.chaos import pending_messages, submit_jobs
 from app.checker import KINDS, check
+from app.config import settings
 from app.db import create_pool
+from app.scratch import disposable_url, has_engine_data
 
 TABLES = "TRUNCATE goals, tasks, jobs, job_outputs, outbox, events CASCADE"
 ROOT = Path(__file__).resolve().parent.parent
@@ -62,6 +64,7 @@ class RedisServer:
         self.proc = subprocess.Popen(
             [
                 "redis-server",
+                "--bind", "127.0.0.1",
                 "--port", str(self.port),
                 "--dir", self.dir,
                 "--save", "",
@@ -75,17 +78,22 @@ class RedisServer:
         )
 
     async def wait_ready(self, timeout: float = 10.0) -> None:
-        r = from_url(f"redis://localhost:{self.port}/0")
+        r = from_url(f"redis://127.0.0.1:{self.port}/0")
         deadline = time.monotonic() + timeout
         try:
             while True:
+                if self.proc is None or self.proc.poll() is not None:
+                    raise RuntimeError(f"Private Redis failed to start on port {self.port}")
                 try:
-                    await r.ping()
-                    return
+                    info = await r.info("server")
                 except Exception:
                     if time.monotonic() > deadline:
                         raise
                     await asyncio.sleep(0.05)
+                    continue
+                if info["process_id"] != self.proc.pid:
+                    raise RuntimeError(f"Port {self.port} already belongs to another Redis server")
+                return
         finally:
             await r.aclose()
 
@@ -150,7 +158,8 @@ class Procs:
     def __init__(
         self, env: dict, unsafe: bool, failure_rate: float, worker_args: tuple[str, ...] = ()
     ):
-        self.env, self.unsafe, self.failure_rate = env, unsafe, failure_rate
+        self.env = {**env, "DATABASE_URL": disposable_url("DATABASE_URL", settings.database_url)}
+        self.unsafe, self.failure_rate = unsafe, failure_rate
         self.worker_args = worker_args  # extra app.chaos_proc flags (used by bench_engine.py)
         self.workers: dict[str, subprocess.Popen] = {}
         self.dispatcher: subprocess.Popen | None = None
@@ -206,19 +215,12 @@ async def run_once(
     # also repairs the jobs the XACK-before-commit bug dropped and so hides the bug from the
     # checker (the first campaign with wipes caught it in only 7 of 10 runs).
     p_wipe = 0.0 if unsafe else args.p_wipe
-    await pool.execute(TABLES)
     redis_srv = RedisServer(args.redis_port)
-    redis_srv.start()
-    await redis_srv.wait_ready()
-    redis_url = f"redis://localhost:{args.redis_port}/0"
+    redis_url = f"redis://127.0.0.1:{args.redis_port}/0"
     env = {**os.environ, "REDIS_URL": redis_url, "PYTHONPATH": str(ROOT)}
     procs = Procs(env, unsafe, args.failure_rate)
     faults = Faults()
     started = time.monotonic()
-
-    # max_attempts=10 (the API maximum): a takeover counts as an attempt, and repeated kills of
-    # one job must not push a healthy job into the DLQ.
-    job_ids = await submit_jobs(pool, args.jobs, f"{campaign}-{run}", max_attempts=10)
 
     async def unfinished() -> int:
         return await pool.fetchval(
@@ -226,11 +228,16 @@ async def run_once(
             job_ids,
         )
 
-    procs.start_dispatcher()
-    for _ in range(args.workers):
-        procs.start_worker()
-
     try:
+        redis_srv.start()
+        await redis_srv.wait_ready()
+        await pool.execute(TABLES)
+        # Repeated kills of the same job consume attempts. Use the API maximum.
+        job_ids = await submit_jobs(pool, args.jobs, f"{campaign}-{run}", max_attempts=10)
+        procs.start_dispatcher()
+        for _ in range(args.workers):
+            procs.start_worker()
+
         # Fault phase. Ends when every job is finished, when nothing has finished for
         # --stall seconds (an unsafe run that lost jobs never finishes), or at --max-seconds.
         last_left, last_progress = await unfinished(), time.monotonic()
@@ -338,10 +345,11 @@ async def main(args: argparse.Namespace) -> int:
     if shutil.which("redis-server") is None:
         print("redis-server not found on PATH (apt install redis-server / brew install redis)")
         return 2
-    pool = await create_pool(min_size=1, max_size=5)
+    url = disposable_url("DATABASE_URL", settings.database_url)
+    pool = await create_pool(min_size=1, max_size=5, url=url)
     try:
-        if await pool.fetchval("SELECT count(*) FROM jobs") and not args.reset:
-            print("The jobs table is not empty. Re-run with --reset to wipe it first.")
+        if not args.reset and await has_engine_data(pool):
+            print("Existing engine data found. Use --reset only on a disposable database.")
             return 2
         campaign = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         base_seed = args.seed if args.seed is not None else random.randrange(1 << 30)

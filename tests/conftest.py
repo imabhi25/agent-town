@@ -8,6 +8,7 @@ from app.config import settings
 from app.dispatcher import STREAM
 from app.event_publisher import EVENTS_STREAM
 from app.retry import DELAYED_KEY, DLQ_STREAM
+from app.scratch import disposable_url
 
 
 @pytest.fixture(autouse=True)
@@ -16,6 +17,7 @@ def _free_text_planner(monkeypatch):
     they run with the "gemini" planner (mock planner here: no key). Tests of the fixed planner set
     settings.planner = "fixed" themselves."""
     monkeypatch.setattr(settings, "planner", "gemini")
+    monkeypatch.setattr(settings, "gemini_api_key", "")
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +55,14 @@ def _unavailable(reason: str):
 
 
 @pytest.fixture
-async def pool():
+def test_services(monkeypatch):
+    for name in ("DATABASE_URL", "REDIS_URL"):
+        url = disposable_url(name, getattr(settings, name.lower()))
+        monkeypatch.setattr(settings, name.lower(), url)
+
+
+@pytest.fixture
+async def pool(test_services):
     try:
         p = await asyncpg.create_pool(settings.database_url, min_size=1, max_size=10)
     except (OSError, asyncpg.PostgresError) as e:
@@ -66,7 +75,7 @@ async def pool():
 
 
 @pytest.fixture
-async def redis():
+async def redis(test_services):
     r = aioredis.from_url(settings.redis_url, decode_responses=True)
     try:
         await r.ping()
@@ -80,7 +89,7 @@ async def redis():
 
 
 @pytest.fixture
-async def counting_redis():
+async def counting_redis(test_services):
     from app.redis_budget import CountingRedis
 
     r = CountingRedis.from_url(settings.redis_url, decode_responses=True)

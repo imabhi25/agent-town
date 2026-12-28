@@ -4,6 +4,7 @@ import asyncio
 
 from helpers import CountingMock, _acked, _events, _make_job, _wait_for
 
+from app import worker
 from app.dispatcher import STREAM, publish_pending
 from app.providers.mock_llm import MockLLM
 from app.recovery import RecoveryConfig
@@ -43,6 +44,57 @@ async def _locked_by(pool, job_id: str):
 
 async def _succeeded(pool, job_id: str) -> bool:
     return (await _row(pool, job_id))["status"] == "succeeded"
+
+
+async def test_recovery_scans_past_a_full_page_of_fresh_messages(client, pool, redis):
+    # XAUTOCLAIM inspects at most COUNT * 10 entries per command. A hundred
+    # fresh entries ahead of the orphan must not hide it until their leases expire.
+    await worker.ensure_group(redis)
+    async with redis.pipeline(transaction=False) as pipeline:
+        for i in range(100):
+            pipeline.xadd(STREAM, {"job_id": f"busy-{i}"})
+        await pipeline.execute()
+    job_id = await _make_job(client, "orphan")
+    await publish_pending(pool, redis)
+    [(_, pending)] = await redis.xreadgroup(GROUP, "victim", {STREAM: ">"}, count=101)
+    msg_id, fields = pending[-1]
+    assert fields["job_id"] == job_id
+    await redis.xclaim(STREAM, GROUP, "victim", 0, [msg_id], idle=120_000)
+    config = RecoveryConfig(lease=60, interval=0.01)
+    workers = WorkerPool(pool, redis, CountingMock(), size=1, block_ms=30, recovery=config)
+    await workers.start()
+    try:
+        await _wait_for(lambda: _succeeded(pool, job_id), timeout=2)
+    finally:
+        await workers.stop()
+    assert (await redis.xpending(STREAM, GROUP))["pending"] == 100
+
+
+async def test_recovery_retries_if_redis_disconnects_during_group_recreation(pool, redis, monkeypatch):
+    ensure_group = worker.ensure_group
+    attempts = 0
+    ready = asyncio.Event()
+
+    async def transient_disconnect(connection):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ConnectionError("redis is restarting")
+        await ensure_group(connection)
+        ready.set()
+
+    monkeypatch.setattr(worker, "ensure_group", transient_disconnect)
+    stop = asyncio.Event()
+    task = asyncio.create_task(
+        worker.worker_loop("survivor", pool, redis, CountingMock(), stop, block_ms=30, recovery=FAST)
+    )
+    try:
+        await asyncio.wait_for(ready.wait(), timeout=3)
+        assert not task.done()
+    finally:
+        stop.set()
+        await task
+    assert attempts == 2
 
 
 async def test_killed_worker_job_is_recovered_and_succeeds_once(client, pool, redis):

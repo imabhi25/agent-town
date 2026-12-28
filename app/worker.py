@@ -211,7 +211,7 @@ async def _complete(
         updated = await conn.fetchval(
             """
             UPDATE jobs SET status = 'succeeded', completed_at = now(), updated_at = now()
-            WHERE id = $1 AND status NOT IN ('succeeded', 'dead') AND fence = $2
+            WHERE id = $1 AND status = 'running' AND fence = $2
             RETURNING id
             """,
             job_id,
@@ -243,7 +243,7 @@ async def _schedule_retry(
         updated = await conn.fetchval(
             """
             UPDATE jobs SET status = 'retrying', updated_at = now()
-            WHERE id = $1 AND status NOT IN ('succeeded', 'dead') AND fence = $2
+            WHERE id = $1 AND status = 'running' AND fence = $2
             RETURNING id
             """,
             job_id,
@@ -287,7 +287,7 @@ async def _bury(
         row = await conn.fetchrow(
             """
             UPDATE jobs SET status = 'dead', completed_at = now(), updated_at = now()
-            WHERE id = $1 AND status NOT IN ('succeeded', 'dead') AND fence = $2
+            WHERE id = $1 AND status = 'running' AND fence = $2
             RETURNING type, payload, task_id
             """,
             job_id,
@@ -437,13 +437,11 @@ async def handle_message(
         # Without it a hung call would hold the job locked forever (heartbeats only prove the
         # process is alive).
         if fields.get("type") == "planner":
-            result = await asyncio.wait_for(
-                make_plan(
-                    payload.get("prompt", ""),
-                    planner,
-                    settings.planner,
-                    payload.get("preset"),
-                ),
+            result = await make_plan(
+                payload.get("prompt", ""),
+                planner,
+                settings.planner,
+                payload.get("preset"),
                 timeout=provider_timeout,
             )
             output = {"source": result.source, "tasks": [t.model_dump() for t in result.plan.tasks]}
@@ -458,7 +456,7 @@ async def handle_message(
             if fields.get("type") == "task":
                 # A goal's task is a building in the town: report how far along it is.
                 extra["on_progress"] = _progress_reporter(pool, job_id, worker_id, fence)
-                if getattr(provider, "routes_real", False):
+                if getattr(provider, "routes_real", False) and not payload.get("demo_plan"):
                     extra["real"] = True
             output = await asyncio.wait_for(
                 provider.complete(
@@ -556,6 +554,8 @@ async def run_delayed_mover(
     while not stop.is_set():
         if gate is not None:
             await gate.wait_awake(stop)
+            if stop.is_set():
+                break
         try:
             if await move_due_jobs(pool, redis) and gate is not None:
                 gate.nudge()  # wake idle workers for the retries that just came due
@@ -595,6 +595,8 @@ async def worker_loop(
     extras = extras or WorkerExtras()
     gate = extras.gate
     last_recovery = 0.0
+    cursor = "0-0"
+    recreate_group = False
     empty_reads = 0
     while not stop.is_set():
         try:
@@ -602,6 +604,11 @@ async def worker_loop(
                 await gate.wait_awake(stop)  # asleep: no polling at all
                 if stop.is_set():
                     break
+            if recreate_group:
+                # Recreating the group is a network call too. Keep it inside the
+                # retry loop if Redis is still restarting after a data loss.
+                await ensure_group(redis)
+                recreate_group = False
             # Recovery step: every `interval`, take over messages that have been pending longer
             # than the lease (their worker died, or is still busy: _claim tells them apart).
             # The claimed messages go to THIS worker, which is alive by definition.
@@ -609,9 +616,10 @@ async def worker_loop(
                 last_recovery = time.monotonic()
                 # Did Redis lose its data since the last reconcile? (one GET; see reconcile.py)
                 await reconcile_if_needed(pool, redis)
-                for msg_id, fields in await claim_stale(
-                    redis, STREAM, GROUP, worker_id, recovery.lease
-                ):
+                cursor, messages = await claim_stale(
+                    redis, STREAM, GROUP, worker_id, recovery.lease, start_id=cursor
+                )
+                for msg_id, fields in messages:
                     await handle_message(
                         pool,
                         redis,
@@ -632,10 +640,11 @@ async def worker_loop(
             elif extras.idle_backoff_max > 0:
                 # Idle back-off: the emptier the queue has been, the longer between reads (up to
                 # the max). A new goal cuts the sleep short through the gate.
-                empty_reads += 1
+                empty_reads = min(empty_reads + 1, 30)
                 pause = min(extras.idle_backoff_max, 0.5 * 2**empty_reads)
                 if gate is not None:
-                    await gate.idle_sleep(pause)
+                    if not stop.is_set():
+                        await gate.idle_sleep(pause)
                 else:
                     await asyncio.sleep(pause)
             for _stream, entries in resp or []:
@@ -657,7 +666,8 @@ async def worker_loop(
             if "NOGROUP" in str(e):
                 # Redis lost the stream or group (flush, eviction): recreate it and carry on.
                 log.warning("%s: consumer group missing; recreating", worker_id)
-                await ensure_group(redis)
+                recreate_group = True
+                cursor = "0-0"
                 last_recovery = 0.0  # reconcile on the next pass instead of after an interval
             else:
                 log.exception("%s: redis error; continuing", worker_id)
@@ -696,6 +706,8 @@ class WorkerPool:
         self.recovery = recovery or RecoveryConfig()
         self.after_complete = after_complete
         self.heartbeats: dict[str, asyncio.Task] = {}
+        self.tokens: dict[str, str] = {}
+        self.control_lock = asyncio.Lock()  # serialize API starts and stops across awaits
         self.mover: asyncio.Task | None = None
         self.tasks: dict[str, asyncio.Task] = {}
         self._stop = asyncio.Event()
@@ -726,6 +738,7 @@ class WorkerPool:
         token = uuid.uuid4().hex
         # Beat once BEFORE the worker can read a message, so it never looks dead at start.
         await beat(self.redis, wid, self.recovery.heartbeat_ttl, token)
+        self.tokens[wid] = token
         self.heartbeats[wid] = asyncio.create_task(
             heartbeat_loop(
                 self.redis,
@@ -760,6 +773,7 @@ class WorkerPool:
         """Simulate a crash: cancel the worker AND its heartbeat. The message stays unacknowledged
         and the heartbeat key is left to expire on its own, like a process that died."""
         tasks = [self.tasks.pop(worker_id), self.heartbeats.pop(worker_id)]
+        del self.tokens[worker_id]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -767,6 +781,8 @@ class WorkerPool:
     async def stop(self) -> None:
         """Graceful shutdown: workers finish their current message, then exit."""
         self._stop.set()
+        if self.gate is not None:
+            self.gate.nudge()  # interrupt the live profile's long idle backoff
         pending = (
             list(self.tasks.values())
             + list(self.heartbeats.values())
@@ -777,6 +793,7 @@ class WorkerPool:
         if self.tasks:  # DEL with no keys is an error (every worker may have been killed)
             await self.redis.delete(*(heartbeat_key(w) for w in self.tasks))
         self.tasks.clear()
+        self.tokens.clear()
         self.heartbeats.clear()
         self.mover = None
 

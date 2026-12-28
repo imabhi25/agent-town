@@ -2,13 +2,13 @@
 // shared TownStore event stream: submit preset goal -> wait for active worker -> kill mid-job ->
 // count down XAUTOCLAIM lease recovery -> spotlight approval gate -> completion.
 import type { Api, ApiResult } from "./api";
+import { deriveTown } from "./city3d/townModel";
 import type { Mode } from "./controller";
 import type { HealthState } from "./health";
 import type { TownStore } from "./townStore";
 
 export const DEMO_PRESET = "chaos-recovery";
 export const LOCAL_LEASE_S = 15;
-export const HOSTED_LEASE_S = 45;
 
 export type DemoStep =
   | "idle"
@@ -75,17 +75,14 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 export class ChaosDemoController {
   private state: DemoState = { ...INITIAL_STATE };
   private listeners = new Set<() => void>();
-  private unsubStore: () => void;
+  private unsubStore?: () => void;
   private token = 0;
   private baselineEpoch = 0;
-  private baselineEventId = 0;
   private killTriggered = false;
   private killedAtMs = 0;
   private recoveryTimer: unknown = null;
 
-  constructor(private deps: ChaosDemoDeps) {
-    this.unsubStore = deps.store.subscribe(() => this.onStoreChange());
-  }
+  constructor(private deps: ChaosDemoDeps) {}
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -108,17 +105,21 @@ export class ChaosDemoController {
     const runToken = ++this.token;
     const storeState = this.deps.store.state;
     this.baselineEpoch = storeState.epoch;
-    this.baselineEventId = storeState.events.reduce((max, e) => Math.max(max, e.id), 0);
+    this.unsubStore ??= this.deps.store.subscribe(() => this.onStoreChange());
     this.killTriggered = false;
     this.killedAtMs = 0;
     this.stopTimer();
 
+    if (!deriveTown(storeState).workers.some((w) => !w.gone)) {
+      this.setState({ ...INITIAL_STATE, step: "error", error: "Start a worker in Chaos & DLQ before running the demo." });
+      return;
+    }
     this.setState({ ...INITIAL_STATE, step: "submitting" });
 
     const res = await this.deps.api.submitPresetGoal(DEMO_PRESET);
     if (runToken !== this.token) return;
-    if (!res.ok) {
-      this.deps.reportError?.(res);
+    if (!res.ok || !res.goalId) {
+      if (!res.ok) this.deps.reportError?.(res);
       this.setState({
         ...INITIAL_STATE,
         step: "error",
@@ -130,7 +131,7 @@ export class ChaosDemoController {
     this.setState({
       ...this.state,
       step: "waiting_job",
-      goalId: res.goalId ?? null,
+      goalId: res.goalId,
     });
     this.scanStore();
   }
@@ -150,13 +151,12 @@ export class ChaosDemoController {
   }
 
   dispose() {
-    this.token++;
-    this.stopTimer();
-    this.unsubStore();
+    this.reset();
+    this.unsubStore?.();
+    this.unsubStore = undefined;
   }
 
   private onStoreChange() {
-    if (!isDemoActive(this.state.step)) return;
     if (this.deps.store.state.epoch !== this.baselineEpoch) {
       this.reset();
       return;
@@ -167,217 +167,78 @@ export class ChaosDemoController {
   private scanStore() {
     if (!isDemoActive(this.state.step) || this.state.step === "submitting") return;
 
-    const { snapshot, events } = this.deps.store.state;
-    const activeWorkers = new Set<string>(snapshot?.workers.map((w) => w.id) ?? []);
-    for (const e of events) {
-      if (e.type === "worker.started") {
-        const w = str(e.payload.worker);
-        if (w) activeWorkers.add(w);
-      } else if (e.type === "worker.killed") {
-        activeWorkers.delete(str(e.payload.worker));
-      } else if (e.type === "job.started" || e.type === "job.progress") {
-        const w = str(e.payload.worker);
-        if (w) activeWorkers.add(w);
-      }
-    }
+    // Use the same snapshot + event fold as the map. Job IDs can arrive before
+    // the POST returns, and unrelated visitors share the stream.
+    const store = this.deps.store.state;
+    const next = { ...this.state };
+    const model = deriveTown(store, next.goalId);
+    const workers = model.workers.filter((w) => !w.gone);
 
-    let next = { ...this.state };
-    const taskIds = new Set<string>();
-    const jobIds = new Set<string>();
-    const runningJobs = new Map<string, string>();
-    const pendingApprovals = new Map<string, string>();
-    let killCandidate: { workerId: string; jobId: string } | null = null;
-
-    for (const e of events) {
-      if (e.id <= this.baselineEventId) continue;
-      const p = e.payload;
-
-      if (!next.goalId && (e.type === "goal.created" || e.type === "task.created")) {
-        const gid = str(p.goal_id);
-        if (gid) next.goalId = gid;
-      }
-
-      const eventGoalId = str(p.goal_id);
-      const matchesGoal = !next.goalId || !eventGoalId || eventGoalId === next.goalId;
-
-      if (e.type === "task.created" && matchesGoal) {
-        const tid = str(p.task_id);
-        if (tid) taskIds.add(tid);
-      } else if (e.type === "task.queued") {
-        const tid = str(p.task_id);
-        const jid = str(p.job_id);
-        if (jid && (matchesGoal || taskIds.has(tid))) {
-          jobIds.add(jid);
-        }
-      } else if (e.type === "goal.failed" && next.goalId && eventGoalId === next.goalId) {
+    if (next.step === "recovering" && next.killedJobId) {
+      const job = model.tasks.find((t) => t.jobId === next.killedJobId);
+      const recovery = store.events.find((e) => e.type === "job.recovered" &&
+        e.payload.job_id === next.killedJobId && e.payload.previous_worker === next.killedWorker);
+      const worker = str(recovery?.payload.new_worker) || job?.worker;
+      if (worker && worker !== next.killedWorker) {
         this.stopTimer();
-        this.setState({
-          ...next,
-          step: "error",
-          error: str(p.reason) || "The guided chaos demo goal failed.",
-        });
-        return;
-      } else if (e.type === "job.started" || e.type === "job.progress") {
-        const jid = str(p.job_id);
-        const worker = str(p.worker);
-        if (jid && worker && jobIds.has(jid)) {
-          runningJobs.set(jid, worker);
-          if (next.step === "waiting_job" && activeWorkers.has(worker) && !killCandidate) {
-            killCandidate = { workerId: worker, jobId: jid };
-          }
-        }
-        if (
-          next.step === "recovering" &&
-          e.type === "job.started" &&
-          jid &&
-          jid === next.killedJobId &&
-          worker &&
-          worker !== next.killedWorker
-        ) {
-          this.stopTimer();
-          next = {
-            ...next,
-            step: "reclaimed",
-            reclaimedBy: worker,
-            recoverySeconds: this.elapsedRecovery(),
-          };
-        }
-      } else if (e.type === "job.recovered") {
-        const jid = str(p.job_id);
-        const newWorker = str(p.new_worker);
-        if (
-          next.step === "recovering" &&
-          (!next.killedJobId || jid === next.killedJobId) &&
-          newWorker
-        ) {
-          this.stopTimer();
-          next = {
-            ...next,
-            step: "reclaimed",
-            reclaimedBy: newWorker,
-            recoverySeconds: this.elapsedRecovery(),
-          };
-        }
-      } else if (e.type === "job.succeeded") {
-        const jid = str(p.job_id);
-        const worker = str(p.worker);
-        runningJobs.delete(jid);
-        if (
-          next.step === "recovering" &&
-          jid &&
-          jid === next.killedJobId &&
-          worker &&
-          worker !== next.killedWorker
-        ) {
-          this.stopTimer();
-          next = {
-            ...next,
-            step: "reclaimed",
-            reclaimedBy: worker,
-            recoverySeconds: this.elapsedRecovery(),
-          };
-        }
-      } else if (e.type === "job.dead" || e.type === "job.retry_scheduled") {
-        runningJobs.delete(str(p.job_id));
-      } else if (e.type === "task.awaiting_approval") {
-        const tid = str(p.task_id);
-        if (tid && (matchesGoal || taskIds.has(tid))) {
-          pendingApprovals.set(tid, str(p.name) || "Approval required");
-        }
-      } else if (e.type === "task.approved") {
-        const tid = str(p.task_id);
-        pendingApprovals.delete(tid);
-        if (next.step === "approval" && (!next.approvalTaskId || tid === next.approvalTaskId)) {
-          next = { ...next, step: "finishing" };
-        }
-      } else if (e.type === "task.rejected") {
-        const tid = str(p.task_id);
-        pendingApprovals.delete(tid);
-        if (next.step === "approval" && (!next.approvalTaskId || tid === next.approvalTaskId)) {
-          next = {
-            ...next,
-            step: "complete",
-            statusNote: "Approval rejected — goal halted cleanly.",
-          };
-        }
-      } else if (e.type === "task.cancelled" || e.type === "task.failed") {
-        pendingApprovals.delete(str(p.task_id));
-      } else if (e.type === "task.succeeded") {
-        const tid = str(p.task_id);
-        pendingApprovals.delete(tid);
-        if (next.step === "finishing" && next.approvalTaskId && tid === next.approvalTaskId) {
-          next = { ...next, step: "complete" };
-        }
-      } else if (e.type === "goal.succeeded") {
-        if (next.step === "finishing" && (!next.goalId || eventGoalId === next.goalId)) {
-          next = { ...next, step: "complete" };
-        }
+        next.step = "reclaimed";
+        next.reclaimedBy = worker;
+        next.recoverySeconds = this.elapsedRecovery();
       }
     }
 
-    // Prefer an active currently-running job if the first candidate already finished in the same batch.
-    if (next.step === "waiting_job" && !this.killTriggered) {
-      let chosen: { workerId: string; jobId: string } | null = null;
-      for (const [jobId, workerId] of runningJobs.entries()) {
-        if (activeWorkers.has(workerId)) {
-          chosen = { workerId, jobId };
-          break;
-        }
-      }
-      if (!chosen && killCandidate && activeWorkers.has(killCandidate.workerId)) {
-        chosen = killCandidate;
-      }
-      if (chosen) {
-        this.killTriggered = true;
-        this.setState(next);
-        void this.killMidJob(this.token, chosen.workerId, chosen.jobId, activeWorkers.size);
-        return;
-      }
-    }
-
-    // Surface the human approval gate once reached (also acts as a fallback if all tasks finished
-    // before a worker could be killed).
-    if (
-      (next.step === "reclaimed" || next.step === "waiting_job" || next.step === "recovering") &&
-      pendingApprovals.size > 0
-    ) {
-      const [taskId, taskName] = pendingApprovals.entries().next().value as [string, string];
+    if (model.goalStatus === "failed" || model.tasks.some((t) => t.stoppedReason === "rejected")) {
       this.stopTimer();
-      next = {
-        ...next,
-        step: "approval",
-        approvalTaskId: taskId,
-        approvalTaskName: taskName,
-        statusNote:
-          next.step === "waiting_job"
-            ? "Tasks finished before a worker could be killed — click Approve to complete."
-            : next.statusNote,
-      };
+      const reason = store.events.find((e) => e.type === "goal.failed" && e.payload.goal_id === next.goalId);
+      const rejected = model.tasks.some((t) => t.stoppedReason === "rejected");
+      this.setState({ ...next, step: "error", error: rejected
+        ? "Approval rejected. The goal has stopped."
+        : str(reason?.payload.reason) || "The guided chaos demo goal failed." });
+      return;
+    }
+    if (model.goalStatus === "succeeded") {
+      this.stopTimer();
+      this.setState({ ...next, step: "complete", statusNote: "" });
+      return;
     }
 
-    if (this.changed(this.state, next)) {
-      this.setState(next);
+    const pending = model.tasks.find((t) => t.status === "awaiting_approval");
+    if (pending) {
+      this.stopTimer();
+      next.step = "approval";
+      next.approvalTaskId = pending.id;
+      next.approvalTaskName = pending.name;
+      if (!next.killedWorker) next.statusNote = "The tasks finished before a worker could be stopped.";
+    } else if (next.step === "approval" && model.tasks.some((t) => t.id === next.approvalTaskId)) {
+      next.step = "finishing";
+      next.statusNote = "";
+    } else if (next.step === "waiting_job" && !this.killTriggered) {
+      const running = model.tasks.find((task) => task.status === "running" && task.jobId &&
+        workers.some((worker) => worker.id === task.worker && worker.jobId === task.jobId));
+      if (running?.worker && running.jobId) {
+        this.killTriggered = true;
+        void this.killMidJob(this.token, running.worker, running.jobId, workers.length);
+      }
     }
+    if (this.changed(this.state, next)) this.setState(next);
   }
 
   private async killMidJob(runToken: number, workerId: string, jobId: string, activeCount: number) {
-    // Make sure at least one surviving worker exists to perform XAUTOCLAIM recovery.
+    const waiting = () => runToken === this.token && this.state.step === "waiting_job";
+    const fail = (res: ApiResult) => {
+      this.deps.reportError?.(res);
+      this.setState({ ...this.state, step: "error", error: res.message || "Could not stop the worker safely." });
+    };
     if (activeCount < 2) {
-      await this.deps.api.startWorker();
-      if (runToken !== this.token) return;
+      const backup = await this.deps.api.startWorker();
+      if (!waiting()) return;
+      if (!backup.ok) return fail(backup);
     }
 
-    const res = await this.deps.api.killWorker(workerId);
-    if (runToken !== this.token) return;
-    if (!res.ok) {
-      this.deps.reportError?.(res);
-      this.setState({
-        ...this.state,
-        step: "error",
-        error: res.message || "Could not kill worker mid-job.",
-      });
-      return;
-    }
+    // The server checks the running job and worker token together under a lock.
+    const res = await this.deps.api.killWorker(workerId, jobId);
+    if (!waiting()) return;
+    if (!res.ok) return fail(res);
 
     this.killedAtMs = this.deps.now();
     this.setState({

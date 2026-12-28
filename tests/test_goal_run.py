@@ -181,6 +181,22 @@ async def test_unknown_task_is_404(client):
     assert (await client.post(f"/tasks/{missing}/reject")).status_code == 404
 
 
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+async def test_late_decision_wakes_the_idle_dispatcher_and_publisher(
+    client, pool, redis, system, decision
+):
+    from app.main import app
+    from app.sleep import SleepGate
+
+    goal_id = await _submit(client)
+    task_id = await _approve_when_waiting(client, pool, goal_id)
+    app.state.gate = gate = SleepGate(enabled=True, idle_seconds=0)
+    assert gate.maybe_sleep()
+    assert (await client.post(f"/tasks/{task_id}/{decision}")).status_code == 200
+    assert not gate.sleeping
+    await _until_goal(pool, goal_id, "succeeded" if decision == "approve" else "failed")
+
+
 async def test_dead_task_job_fails_the_goal(client, pool, redis):
     goal_id = await _submit(client)
     from app.dispatcher import publish_pending
@@ -238,6 +254,56 @@ async def test_dead_planner_job_fails_the_goal(client, pool, redis):
     finally:
         await workers.stop()
     assert (await pool.fetchrow("SELECT error FROM goals"))["error"].startswith("planning failed")
+
+
+@pytest.mark.parametrize("which", ["planner", "task"])
+async def test_replaying_a_goal_job_restores_the_graph_and_approval(client, pool, redis, which):
+    from app.main import app
+    from app.providers.mock_llm import ProviderError
+
+    class Unavailable:
+        async def plan(self, prompt):
+            raise ProviderError(400, "planner unavailable")
+
+        async def complete(self, *args, **kwargs):
+            raise ProviderError(400, "task unavailable")
+
+    app.state.redis = redis
+    failing = Unavailable()
+    workers = WorkerPool(
+        pool,
+        redis,
+        failing,
+        size=1,
+        block_ms=50,
+        planner=failing if which == "planner" else None,
+    )
+    stop = asyncio.Event()
+    dispatcher = asyncio.create_task(run_dispatcher(pool, redis, stop, interval=0.02))
+    await workers.start()
+    try:
+        goal_id = await _submit(client)
+        await _until_goal(pool, goal_id, "failed")
+        await workers.stop()
+        dead = await pool.fetchrow("SELECT id, type, fence FROM jobs WHERE status='dead'")
+        assert dead["type"] == which
+        path = f"/dlq/{dead['id']}/replay"
+        first, second = await asyncio.gather(client.post(path), client.post(path))
+        assert sorted([first.status_code, second.status_code]) == [200, 409]
+        assert await pool.fetchval("SELECT error FROM goals") is None
+        workers = WorkerPool(pool, redis, CountingMock(), size=2, block_ms=50)
+        await workers.start()
+        task_id = await _approve_when_waiting(client, pool, goal_id)
+        assert (await client.post(f"/tasks/{task_id}/approve")).status_code == 200
+        await _until_goal(pool, goal_id, "succeeded")
+        assert await pool.fetchval("SELECT count(*) FROM job_outputs") == 5
+        assert await pool.fetchval("SELECT count(*) FROM jobs") == 5
+        assert await pool.fetchval("SELECT fence FROM jobs WHERE id=$1", dead["id"]) > dead["fence"]
+        assert (await _event_types(pool)).count("goal.resumed") == 1
+    finally:
+        stop.set()
+        await dispatcher
+        await workers.stop()
 
 
 async def test_duplicate_completion_enqueues_dependents_once(client, pool, redis):

@@ -119,11 +119,11 @@ describe("ApprovalCards", () => {
         approvals={[{ taskId: "t1", goalId: "g", name: "Publish" }]}
         api={fakeApi()}
         notify={() => {}}
-        spotlight
+        spotlight="t1"
       />,
     );
     const region = screen.getByRole("region", { name: "Approvals needed" });
-    expect(region.className).toContain("spotlight");
+    expect(region.querySelector("article")?.className).toContain("spotlight");
     expect(screen.getByText(/Guided Demo/)).toBeTruthy();
   });
 });

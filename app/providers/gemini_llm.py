@@ -11,6 +11,14 @@ from app.budget import DailyCap
 from app.providers.mock_llm import MockLLM, ProviderError
 
 
+def gemini_error(error: errors.APIError) -> ProviderError:
+    """Errors reach the shared event stream. Never include the provider's response body."""
+    status = int(error.code or 500)
+    if "high demand" in str(error.message).lower():
+        return ProviderError(status, "Gemini reported high demand")
+    return ProviderError(status, f"Gemini request failed (HTTP {status})")
+
+
 class RoutingProvider:
     routes_real = True  # the worker passes real=True for task jobs when this is set
 
@@ -36,9 +44,16 @@ class RoutingProvider:
                 response = await self.client.aio.models.generate_content(
                     model=self.model, contents=prompt
                 )
+                text = response.text
             except errors.APIError as e:
-                raise ProviderError(int(e.code or 500), f"gemini: {e.message}") from e
-            return {"text": response.text or "", "source": "gemini"}
+                raise gemini_error(e) from e
+            except Exception as e:
+                # Keep SDK transport failures inside the job's normal retry budget. Let
+                # CancelledError through so a killed worker cannot acknowledge this job.
+                raise ProviderError(503, f"Gemini call failed ({type(e).__name__})") from e
+            if not isinstance(text, str) or not text.strip() or "\x00" in text:
+                raise ProviderError(502, "Gemini returned no usable text")
+            return {"text": text, "source": "gemini"}
         return await self.mock.complete(
             prompt, mode=mode, latency=latency, on_progress=on_progress, fence=fence
         )

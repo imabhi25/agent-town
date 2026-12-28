@@ -118,8 +118,21 @@ class GoalGuard:
         if self.gate is not None:
             self.gate.touch()
 
+    @staticmethod
+    def _unavailable() -> tuple[int, str, dict]:
+        return (
+            503,
+            (
+                "Live mode is unavailable: the monthly Redis command budget is nearly used up. "
+                "Use the recorded demo."
+            ),
+            {},
+        )
+
     async def check_chaos(self, request: Request) -> tuple[int, str, dict] | None:
         """Per-IP limit for the chaos endpoints (they are public in the demo)."""
+        if not self.live_available:
+            return self._unavailable()
         ok, retry_after = await self.bucket.take(
             f"ratelimit:chaos:{self.client_ip(request)}",
             settings.chaos_rate_capacity,
@@ -134,11 +147,7 @@ class GoalGuard:
     async def check(self, request: Request) -> tuple[int, str, dict] | None:
         """None if the goal may be created, else (status, message, headers)."""
         if not self.live_available:
-            return (
-                503,
-                "Live mode is unavailable: the monthly Redis command budget is nearly used up. Use the recorded demo.",
-                {},
-            )
+            return self._unavailable()
         ok, retry_after = await self.bucket.take(
             f"ratelimit:goals:{self.client_ip(request)}", self.capacity, self.refill
         )

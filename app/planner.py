@@ -6,6 +6,7 @@ Gemini output is never trusted: it is parsed with Pydantic, checked for unknown 
 cycles, retried once if invalid, and replaced by a generic fallback plan if it is still invalid.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -67,6 +68,8 @@ class PlanModel(BaseModel):
         ids = [t.id for t in tasks]
         if any(not t.id.strip() or not t.name.strip() for t in tasks):
             raise ValueError("task id and name must not be empty")
+        if any("\x00" in field for t in tasks for field in (t.id, t.name, t.description)):
+            raise ValueError("task text cannot contain null characters")
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate task ids")
         known = set(ids)
@@ -108,7 +111,7 @@ class LivePlanSchema(PlanModel):
 @dataclass
 class PlanResult:
     plan: PlanModel
-    source: str  # "gemini" | "mock" | "fallback"
+    source: str  # "fixed" | "gemini" | "mock" | "fallback"
 
 
 class CapExceeded(Exception):
@@ -261,6 +264,8 @@ class GeminiPlanner:
     async def plan(self, prompt: str) -> PlanResult:
         from google.genai import errors
 
+        from app.providers.gemini_llm import gemini_error
+
         structured = True
         for attempt in range(1, PLAN_ATTEMPTS + 1):
             if not await self.cap.acquire():
@@ -270,20 +275,22 @@ class GeminiPlanner:
                 response = await self.client.aio.models.generate_content(
                     model=self.model, contents=contents, config=config
                 )
+                text = response.text
             except errors.APIError as e:
                 if structured and _unsupported_config(e):
-                    log.warning(
-                        "%s rejected structured output (%s); retrying as text", self.model, e
-                    )
+                    log.warning("%s rejected structured output, retrying as text", self.model)
                     structured = False
                     continue
-                # Surface as a ProviderError so the job's normal retry rules apply (429/5xx retry).
-                raise ProviderError(int(e.code or 500), f"gemini: {e.message}") from e
+                raise gemini_error(e) from e
+            except Exception as e:
+                # SDK transports vary by version. Limit this guard to the external call
+                # so cancellation, budget errors and plan validation stay separate.
+                raise ProviderError(503, f"Gemini call failed ({type(e).__name__})") from e
             try:
-                plan = PlanModel.model_validate_json(_json_text(response.text or ""))
+                plan = PlanModel.model_validate_json(_json_text(text if isinstance(text, str) else ""))
                 return PlanResult(plan, "gemini")
             except (ValidationError, ValueError, json.JSONDecodeError) as e:
-                log.warning("planner attempt %d returned an invalid plan: %s", attempt, e)
+                log.warning("planner attempt %d returned an invalid plan (%s)", attempt, type(e).__name__)
         return PlanResult(fallback_plan(prompt), "fallback")
 
 
@@ -385,18 +392,29 @@ def fixed_plan(preset: str) -> PlanModel:
 
 
 async def make_plan(
-    prompt: str, gemini: Planner | None, mode: str = "gemini", preset: str | None = None
+    prompt: str,
+    gemini: Planner | None,
+    mode: str = "gemini",
+    preset: str | None = None,
+    *,
+    timeout: float | None = None,
 ) -> PlanResult:
-    """Pick the planner. "fixed": a preset template, never an LLM (a job without a valid preset,
-    for example one queued before the switch, gets the deterministic mock plan). "gemini": Gemini
-    when configured and under the daily cap, otherwise the mock."""
+    """Presets always use their built-in graph, including the guided crash demo on a Gemini
+    deployment. Free text uses Gemini when available and under the cap, otherwise the mock."""
+    if preset in PRESETS:
+        return PlanResult(fixed_plan(preset), "fixed")
     if mode == "fixed":
-        if preset in PRESETS:
-            return PlanResult(fixed_plan(preset), "fixed")
         return await MockPlanner().plan(prompt)
     if gemini is not None:
         try:
-            return await gemini.plan(prompt)
+            return await asyncio.wait_for(gemini.plan(prompt), timeout=timeout)
         except CapExceeded:
             log.warning("daily Gemini cap reached; using the mock planner")
+        except TimeoutError:
+            log.warning("Gemini timed out; using the mock planner")
+        except ProviderError as e:
+            outage = e.status in (408, 429) or 500 <= e.status < 600
+            if not outage and "high demand" not in str(e).lower():
+                raise
+            log.warning("Gemini unavailable (%s); using the mock planner", e.status)
     return await MockPlanner().plan(prompt)

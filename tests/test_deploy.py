@@ -4,6 +4,7 @@ live-demo configuration checks and the WebSocket origin check."""
 import re
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import uuid4
 
 import asyncpg
 import pytest
@@ -49,28 +50,28 @@ def test_idle_connections_are_dropped_quickly_so_a_sleeping_database_is_not_a_pr
 
 
 @pytest.fixture
-async def scratch_db():
+async def scratch_db(test_services):
     """An empty database of its own, so the real one is untouched."""
     admin_url = settings.database_url
-    name = "agt_migrate_test"
+    name = f"agt_migrate_test_{uuid4().hex}"
     try:
         admin = await asyncpg.connect(admin_url)
     except (OSError, asyncpg.PostgresError) as e:
         pytest.skip(f"Postgres not available: {e}")
     try:
-        await admin.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
         await admin.execute(f"CREATE DATABASE {name}")
     except asyncpg.InsufficientPrivilegeError:
         await admin.close()
         pytest.skip("the test role cannot create databases")
-    parsed = urlparse(admin_url)
-    pool = await asyncpg.create_pool(
-        parsed._replace(path=f"/{name}").geturl(), min_size=1, max_size=3
-    )
-    yield pool
-    await pool.close()
-    await admin.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
-    await admin.close()
+    try:
+        parsed = urlparse(admin_url)
+        async with asyncpg.create_pool(
+            parsed._replace(path=f"/{name}").geturl(), min_size=1, max_size=3
+        ) as pool:
+            yield pool
+    finally:
+        await admin.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+        await admin.close()
 
 
 async def test_migrate_builds_the_schema_on_an_empty_database(scratch_db):
