@@ -139,6 +139,9 @@ async def test_failure_rate_and_latency_are_applied_and_clamped(chaos):
     assert r.json() == {"failure_rate": 0.4, "min_latency": 0.1, "max_latency": 10.0}
     assert (provider.failure_rate, provider.max_latency) == (0.4, 10.0)
     assert (await client.post("/chaos/mock", json={"failure_rate": 1.5})).status_code == 422
+    assert (await client.post("/chaos/mock", json={"max_latency": "Infinity"})).status_code == 422
+    invalid = await client.post("/chaos/flood", json={"count": 1, "latency": "1e999"})
+    assert invalid.status_code == 422
     bad = await client.post("/chaos/mock", json={"min_latency": 5, "max_latency": 1})
     assert bad.status_code == 400
     assert (await client.get("/chaos/status")).json()["failure_rate"] == 0.4

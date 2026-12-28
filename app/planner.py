@@ -264,6 +264,8 @@ class GeminiPlanner:
     async def plan(self, prompt: str) -> PlanResult:
         from google.genai import errors
 
+        from app.providers.gemini_llm import gemini_error
+
         structured = True
         for attempt in range(1, PLAN_ATTEMPTS + 1):
             if not await self.cap.acquire():
@@ -273,23 +275,22 @@ class GeminiPlanner:
                 response = await self.client.aio.models.generate_content(
                     model=self.model, contents=contents, config=config
                 )
+                text = response.text
             except errors.APIError as e:
                 if structured and _unsupported_config(e):
-                    log.warning(
-                        "%s rejected structured output (%s); retrying as text", self.model, e
-                    )
+                    log.warning("%s rejected structured output, retrying as text", self.model)
                     structured = False
                     continue
-                raise ProviderError(int(e.code or 500), f"gemini: {e.message}") from e
+                raise gemini_error(e) from e
             except Exception as e:
                 # SDK transports vary by version. Limit this guard to the external call
                 # so cancellation, budget errors and plan validation stay separate.
                 raise ProviderError(503, f"Gemini call failed ({type(e).__name__})") from e
             try:
-                plan = PlanModel.model_validate_json(_json_text(response.text or ""))
+                plan = PlanModel.model_validate_json(_json_text(text if isinstance(text, str) else ""))
                 return PlanResult(plan, "gemini")
             except (ValidationError, ValueError, json.JSONDecodeError) as e:
-                log.warning("planner attempt %d returned an invalid plan: %s", attempt, e)
+                log.warning("planner attempt %d returned an invalid plan (%s)", attempt, type(e).__name__)
         return PlanResult(fallback_plan(prompt), "fallback")
 
 

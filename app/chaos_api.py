@@ -33,13 +33,13 @@ class StartIn(BaseModel):
 
 class MockConfigIn(BaseModel):
     failure_rate: float | None = Field(default=None, ge=0, le=1)
-    min_latency: float | None = Field(default=None, ge=0)
-    max_latency: float | None = Field(default=None, ge=0)
+    min_latency: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    max_latency: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class FloodIn(BaseModel):
     count: int = Field(ge=1)
-    latency: float | None = Field(default=None, ge=0)  # seconds each job takes (max 10)
+    latency: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 async def _guard(request: Request) -> WorkerPool:
