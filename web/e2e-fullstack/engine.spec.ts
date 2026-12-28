@@ -8,7 +8,11 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 const API = `http://127.0.0.1:${process.env.E2E_API_PORT ?? "8000"}`;
 
 interface Worker { id: string; job_id: string | null }
-interface State { workers: Worker[]; queue: Record<string, number> }
+interface State {
+  workers: Worker[];
+  queue: Record<string, number>;
+  events: { type: string; payload: Record<string, string> }[];
+}
 interface Goal { status: string; plan_source: string; tasks: { status: string; needs_approval: boolean }[] }
 
 const state = async (request: APIRequestContext): Promise<State> => (await request.get(`${API}/state`)).json();
@@ -54,6 +58,11 @@ test("a typed goal is planned, runs on the workers, waits for approval, and fini
   const id = await planGoal(page, "Plan a weekend in Lisbon");
   // the planner job and the first tasks run: workers turn busy on the map
   await expect(summary(page)).toContainText(/[1-9] busy/);
+  await expect(page.getByRole("region", { name: "Approvals needed" })).toBeVisible({ timeout: 45_000 });
+  await page.reload();
+  await expect(page.getByTestId("mode")).toHaveText("Live stream");
+  await expect(page.locator(".goal-card")).toContainText("Plan a weekend in Lisbon");
+  await expect(page.getByTestId("pipeline")).toContainText("needs approval");
   await approveFromTheMap(page);
 
   await expectGoalSucceeded(request, id);
@@ -61,6 +70,42 @@ test("a typed goal is planned, runs on the workers, waits for approval, and fini
   await expect(summary(page)).toContainText("0 queued");
   await expect(summary(page)).toContainText("0 dead");
   await page.screenshot({ path: "test-results/fullstack/goal-done.png" });
+});
+
+test("the guided demo stops only its own job, recovers it and restores the crew", async ({ page, request }) => {
+  await openLive(page);
+  const before = (await state(request)).workers;
+  const created = page.waitForResponse((r) => r.url().endsWith("/goals") && r.request().method() === "POST");
+  const killed = page.waitForResponse((r) => r.url().endsWith("/chaos/kill") && r.request().method() === "POST");
+  await page.getByTestId("run-chaos-demo").click();
+  const res = await created;
+  expect(res.status()).toBe(201);
+  expect(res.request().postDataJSON()).toEqual({ preset: "chaos-recovery" });
+  const id = (await res.json()).id;
+  const stop = await killed;
+  expect(stop.status()).toBe(200);
+  const { worker_id: worker, expected_job_id: job } = stop.request().postDataJSON();
+  expect(before.map((w) => w.id)).toContain(worker);
+  expect(job).toBeTruthy();
+  await expect(page.getByTestId("recovery-timer")).toBeVisible();
+  const banner = page.getByTestId("chaos-demo-banner");
+  await expect(banner).toContainText("Human approval gate reached", { timeout: 45_000 });
+  const after = await state(request);
+  expect(after.workers).toHaveLength(before.length);
+  expect(after.workers.some((w) => w.id === worker)).toBe(false);
+  expect(after.events.some((e) => e.type === "task.queued" && e.payload.goal_id === id && e.payload.job_id === job)).toBe(true);
+  const recovery = after.events.find((e) => e.type === "job.recovered" && e.payload.job_id === job);
+  expect(recovery?.payload.previous_worker).toBe(worker);
+  expect(after.workers.map((w) => w.id)).toContain(recovery?.payload.new_worker);
+  await expect(page.getByTestId("pipeline").locator(".spotlight")).toContainText("Guided Demo");
+  await approveFromTheMap(page);
+  await expect(banner).toContainText("Demo complete");
+  const result = await goal(request, id);
+  expect(result.plan_source).toBe("fixed");
+  expect(result.status).toBe("succeeded");
+  expect(result.tasks).toHaveLength(5);
+  expect(result.tasks.every((t) => t.status === "succeeded")).toBe(true);
+  await expect(summary(page)).toContainText("3 workers");
 });
 
 test("a worker killed mid-job: its job is reclaimed by another worker and the goal still finishes", async ({ page, request }) => {

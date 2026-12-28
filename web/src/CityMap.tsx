@@ -45,8 +45,9 @@ interface Props {
   api: Api;
   floodMax?: number;
   off?: string;
+  chaosOff?: string;
   notify?: (r: ApiResult) => void;
-  spotlightApproval?: boolean;
+  spotlightApproval?: string | null;
   renderLeftPanel?: (ctx: {
     overlay: MapOverlay;
     chaosControls: ReactNode;
@@ -79,8 +80,9 @@ export function CityMap({
   onViewFail,
   floodMax = 100,
   off = "",
+  chaosOff = "",
   notify: report,
-  spotlightApproval = false,
+  spotlightApproval = null,
   renderLeftPanel,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -89,8 +91,8 @@ export function CityMap({
   stateRef.current = state;
   const apiRef = useRef(api);
   apiRef.current = api;
-  const offRef = useRef(off);
-  offRef.current = off;
+  const offRef = useRef(off || chaosOff);
+  offRef.current = off || chaosOff;
   const [overlay, setOverlay] = useState<MapOverlay>(EMPTY);
   const [notice, setNotice] = useState("");
   const [zoomCmd, setZoomCmd] = useState<ZoomCmd | null>(null);
@@ -172,7 +174,7 @@ export function CityMap({
       floodMax={floodMax}
       serverRate={overlay.failureRate}
       notify={notify}
-      off={off}
+      off={off || chaosOff}
     />
   );
   const dlqControls = (

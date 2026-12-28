@@ -13,7 +13,7 @@ export interface GoalApiResult extends ApiResult {
 export interface Api {
   submitGoal(prompt: string): Promise<GoalApiResult>;
   submitPresetGoal(preset: string): Promise<GoalApiResult>;
-  killWorker(workerId?: string): Promise<ApiResult>;
+  killWorker(workerId?: string, expectedJobId?: string): Promise<ApiResult>;
   startWorker(): Promise<ApiResult>;
   setFailureRate(rate: number): Promise<ApiResult>;
   flood(count: number): Promise<ApiResult>;
@@ -27,6 +27,7 @@ export function createApi(baseUrl: string, fetchFn: typeof fetch = fetch): Api {
     try {
       const r = await fetchFn(baseUrl + path, {
         method: "POST",
+        signal: AbortSignal.timeout(15_000),
         headers: { "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -46,7 +47,10 @@ export function createApi(baseUrl: string, fetchFn: typeof fetch = fetch): Api {
         },
         body: parsed,
       };
-    } catch {
+    } catch (e) {
+      if (e instanceof Error && e.name === "TimeoutError") {
+        return { result: { ok: false, status: 0, message: "Request timed out. Check the event stream before retrying." }, body: null };
+      }
       return { result: { ok: false, status: 0, message: "Cannot reach the backend." }, body: null };
     }
   }
@@ -54,12 +58,16 @@ export function createApi(baseUrl: string, fetchFn: typeof fetch = fetch): Api {
   async function submit(body: { prompt: string } | { preset: string }): Promise<GoalApiResult> {
     const response = await postJson("/goals", body);
     const id = (response.body as { id?: unknown } | null)?.id;
-    return typeof id === "string" ? { ...response.result, goalId: id } : response.result;
+    if (!response.result.ok) return response.result;
+    if (typeof id !== "string" || !id.trim()) {
+      return { ok: false, status: response.result.status, message: "The backend did not return a goal ID." };
+    }
+    return { ...response.result, goalId: id };
   }
   return {
     submitGoal: (prompt) => submit({ prompt }),
     submitPresetGoal: (preset) => submit({ preset }),
-    killWorker: (id) => post("/chaos/kill", id ? { worker_id: id } : {}),
+    killWorker: (id, expectedJobId) => post("/chaos/kill", { worker_id: id, expected_job_id: expectedJobId }),
     startWorker: () => post("/chaos/start", {}),
     setFailureRate: (rate) => post("/chaos/mock", { failure_rate: rate }),
     flood: (count) => post("/chaos/flood", { count }),
@@ -72,10 +80,24 @@ export function createApi(baseUrl: string, fetchFn: typeof fetch = fetch): Api {
 /** What GET /config says. `planner` decides whether free-text goals are offered at all. */
 export interface PublicConfig {
   planner: "fixed" | "gemini";
+  presets: { preset: string; name: string }[];
+  leaseSeconds?: number;
+  floodMax?: number;
+  embeddedWorkers: boolean;
 }
 
 /** Asks the backend which planner it runs. Anything unexpected counts as "fixed" (box stays hidden). */
 export function parseConfig(body: unknown): PublicConfig {
-  const planner = (body as { planner?: unknown } | null)?.planner;
-  return { planner: planner === "gemini" ? "gemini" : "fixed" };
+  const data = (body ?? {}) as Record<string, unknown>;
+  const presets = Array.isArray(data.presets) ? data.presets.filter(
+    (p) => typeof p?.preset === "string" && p.preset && typeof p.name === "string" && p.name,
+  ) : [];
+  const positive = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n > 0 ? n : undefined;
+  return {
+    planner: data.planner === "gemini" ? "gemini" : "fixed",
+    presets,
+    leaseSeconds: positive(data.lease_seconds),
+    floodMax: Number.isSafeInteger(data.flood_max) ? positive(data.flood_max) : undefined,
+    embeddedWorkers: data.embedded_workers !== false,
+  };
 }

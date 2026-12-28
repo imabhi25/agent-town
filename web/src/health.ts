@@ -37,6 +37,7 @@ export class HealthMonitor {
   startedAt = 0;
   private timer: unknown = null;
   private running = false;
+  private generation = 0;
   private listeners = new Set<() => void>();
 
   constructor(private deps: HealthDeps) {}
@@ -47,6 +48,7 @@ export class HealthMonitor {
   };
 
   start() {
+    this.stop();
     this.running = true;
     this.startedAt = this.deps.now();
     // Always notify, even if already "waking": listeners need the new startedAt.
@@ -57,6 +59,7 @@ export class HealthMonitor {
   }
 
   stop() {
+    this.generation++;
     this.running = false;
     if (this.timer !== null) this.deps.clearTimer(this.timer);
     this.timer = null;
@@ -82,6 +85,7 @@ export class HealthMonitor {
   }
 
   private async check() {
+    const generation = this.generation;
     this.timer = null;
     let result: HealthResult;
     try {
@@ -89,7 +93,7 @@ export class HealthMonitor {
     } catch {
       result = { ok: false };
     }
-    if (!this.running) return;
+    if (!this.running || generation !== this.generation) return;
     if (result.ok && result.live !== false) {
       this.set("connected");
       return; // no more polling: the live socket reports its own trouble (markLost)

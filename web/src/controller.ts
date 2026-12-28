@@ -22,7 +22,7 @@ export interface ControllerDeps {
   loadTrace: (preset: string) => Promise<Trace>;
   makeReplayer: (trace: Trace, sink: ReplaySink, onChange: () => void) => Replayer;
   makeConnection: (store: TownStore) => Connection;
-  submitGoal: (prompt: string) => Promise<GoalApiResult>;
+  submitGoal: (prompt: string, preset?: string) => Promise<GoalApiResult>;
 }
 
 export interface UiState {
@@ -44,7 +44,7 @@ export interface UiState {
   liveOffReason: string;
 }
 
-export const TOO_MANY = "The live demo has reached its limit for now. Pick a preset: they always work.";
+export const TOO_MANY = "The live demo has reached its limit for now. Pick a preset under Recorded presets to keep exploring.";
 
 export class Controller {
   private mode: Mode = "recorded";
@@ -57,6 +57,7 @@ export class Controller {
   private replayer: Replayer | null = null;
   private conn: Connection | null = null;
   private token = 0; // bumped on every switch: a slow trace load from before the switch is ignored
+  private indexToken = 0;
   private speed = 1; // kept across presets
   private userChose = false; // after any manual choice, never auto-switch to live
   private listeners = new Set<() => void>();
@@ -76,14 +77,18 @@ export class Controller {
 
   /** Load the preset list and start the first one. */
   async init() {
+    const mine = ++this.indexToken;
     try {
-      this.presets = await this.deps.loadIndex();
+      const presets = await this.deps.loadIndex();
+      if (mine !== this.indexToken) return;
+      this.presets = presets;
     } catch {
+      if (mine !== this.indexToken) return;
       this.error = "Could not load the recorded traces.";
       return this.emit();
     }
     this.emit();
-    if (this.mode === "recorded" && this.presets.length) {
+    if (this.mode === "recorded" && !this.preset && this.presets.length) {
       const initial = this.presets.find((p) => p.preset === "chaos-recovery")?.preset ?? this.presets[0].preset;
       await this.showPreset(initial);
     }
@@ -99,11 +104,11 @@ export class Controller {
   async goRecorded() {
     this.userChose = true;
     this.notice = "";
-    await this.showPreset(this.preset ?? this.presets[0]?.preset ?? "");
+    if (this.mode === "live") await this.showPreset(this.preset ?? this.presets[0]?.preset ?? "chaos-recovery");
   }
 
   goLive() {
-    if (this.deps.health.state !== "connected") return;
+    if (this.mode === "live" || this.deps.health.state !== "connected") return;
     this.stopSources();
     this.token++;
     this.mode = "live";
@@ -116,14 +121,14 @@ export class Controller {
     this.emit();
   }
 
-  async submitPrompt(prompt: string): Promise<ApiResult | null> {
+  async submitPrompt(prompt: string, preset?: string): Promise<ApiResult | null> {
     if (this.mode !== "live" || !prompt.trim() || this.goal?.id === null) return null;
     const previous = this.goal;
     const pending = { prompt: prompt.trim(), id: null };
     this.goal = pending;
     this.notice = "";
     this.emit();
-    const r = await this.deps.submitGoal(pending.prompt);
+    const r = await this.deps.submitGoal(pending.prompt, preset);
     if (this.goal !== pending) return r; // switched modes during the request
     this.goal = r.ok && r.goalId ? { ...pending, id: r.goalId } : previous;
     this.report(r);
@@ -131,10 +136,11 @@ export class Controller {
   }
 
   // ---- playback (recorded mode) ----
-  play() { this.replayer?.play(); }
-  pause() { this.replayer?.pause(); }
-  restart() { this.replayer?.restart(); }
+  play() { this.userChose = true; this.replayer?.play(); }
+  pause() { this.userChose = true; this.replayer?.pause(); }
+  restart() { this.userChose = true; this.replayer?.restart(); }
   setSpeed(speed: number) {
+    this.userChose = true;
     this.speed = speed;
     this.replayer?.setSpeed(speed);
     this.emit();
@@ -146,9 +152,18 @@ export class Controller {
     this.emit();
   }
 
+  clearNotice() {
+    this.notice = "";
+    this.emit();
+  }
+
   dispose() {
+    this.token++;
+    this.indexToken++;
     this.stopSources();
     this.deps.health.stop();
+    this.mode = "recorded";
+    this.preset = null;
   }
 
   // ---- internals ----
@@ -204,7 +219,7 @@ export class Controller {
       this.userChose = true; // do not bounce back to live on our own
       this.notice = "The live backend disconnected, so this is a recorded trace. It will be offered again when the backend is back.";
       this.deps.health.markLost();
-      void this.showPreset(this.preset ?? this.presets[0]?.preset ?? "");
+      void this.showPreset(this.preset ?? this.presets[0]?.preset ?? "chaos-recovery");
     }
   }
 

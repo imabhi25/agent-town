@@ -42,7 +42,7 @@ describe("PipelinePanel", () => {
           task({ id: "t2", name: "Publish", status: "awaiting_approval", needsApproval: true, worker: "worker-2" }),
         ])}
         api={api}
-        spotlightApproval
+        spotlightApproval="t2"
       />,
     );
     expect(screen.getByText("recovering (XAUTOCLAIM)")).toBeTruthy();

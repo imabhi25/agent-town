@@ -38,6 +38,17 @@ function setup(answer: () => HealthResult | "throw" = () => ({ ok: false })) {
 }
 
 describe("HealthMonitor", () => {
+  it("ignores a response from a previous lifecycle", async () => {
+    let up = true;
+    const s = setup(() => ({ ok: up }));
+    s.m.start();
+    s.m.stop();
+    up = false;
+    s.m.start();
+    await s.flush();
+    expect(s.m.state).toBe("waking");
+  });
+
   it("has the three pill texts", () => {
     expect(PILL).toEqual({
       waking: "Recorded Trace (Waking Live Backend...)",

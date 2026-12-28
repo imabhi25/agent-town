@@ -22,10 +22,27 @@ export function ChaosPanel(props: {
   const off = props.off ?? "";
   const [target, setTarget] = useState("");
   const [rate, setRate] = useState(0);
-  const [count, setCount] = useState(Math.min(50, floodMax));
+  const [count, setCount] = useState<number | "">(Math.min(50, floodMax));
+  const [savingRate, setSavingRate] = useState(false);
+  const selected = target && workerIds.includes(target) ? target : "";
+  useEffect(() => {
+    if (selected !== target) setTarget(selected);
+  }, [selected, target]);
+  useEffect(() => {
+    setCount((n) => n === "" ? n : Math.min(n, floodMax));
+  }, [floodMax]);
   useEffect(() => {
     if (typeof serverRate === "number") setRate(serverRate);
   }, [serverRate]);
+  const saveRate = async () => {
+    if (savingRate || rate === (serverRate ?? 0)) return;
+    setSavingRate(true);
+    const r = await api.setFailureRate(rate);
+    setSavingRate(false);
+    if (!r.ok) setRate(serverRate ?? 0);
+    notify(r);
+  };
+  const personas = workerIds.map(workerPersona);
 
   return (
     <section className="subpanel" aria-labelledby="chaos-h" title={off || undefined}>
@@ -37,17 +54,17 @@ export function ChaosPanel(props: {
       <div className="control-block">
         <label>
           <span>Worker</span>
-          <select disabled={!!off} value={target} onChange={(e) => setTarget(e.target.value)}>
+          <select disabled={!!off} value={selected} onChange={(e) => setTarget(e.target.value)}>
             <option value="">random</option>
-            {workerIds.map((id) => (
+            {workerIds.map((id, i) => (
               <option key={id} value={id}>
-                {workerPersona(id)}
+                {personas[i]}{personas.indexOf(personas[i]) !== personas.lastIndexOf(personas[i]) && ` (${id})`}
               </option>
             ))}
           </select>
         </label>
         <div className="row compact">
-          <button type="button" disabled={!!off} onClick={() => run(() => api.killWorker(target || undefined), notify)}>
+          <button type="button" disabled={!!off || !workerIds.length} onClick={() => run(() => api.killWorker(selected || undefined), notify)}>
             Kill worker
           </button>
           <button type="button" disabled={!!off} onClick={() => run(() => api.startWorker(), notify)}>
@@ -60,14 +77,16 @@ export function ChaosPanel(props: {
           <span>Failure rate: <output>{Math.round(rate * 100)}%</output></span>
           <input
             type="range"
-            disabled={!!off}
+            disabled={!!off || savingRate}
             min={0}
             max={1}
             step={0.05}
             value={rate}
             onChange={(e) => setRate(Number(e.target.value))}
-            onPointerUp={() => run(() => api.setFailureRate(rate), notify)}
-            onKeyUp={() => run(() => api.setFailureRate(rate), notify)}
+            onPointerUp={saveRate}
+            onKeyUp={(e) => {
+              if (/^(Arrow(Up|Right|Down|Left)|Home|End|Page(Up|Down))$/.test(e.key)) void saveRate();
+            }}
           />
         </label>
       </div>
@@ -81,9 +100,9 @@ export function ChaosPanel(props: {
               min={1}
               max={floodMax}
               value={count}
-              onChange={(e) => setCount(Math.max(1, Math.min(floodMax, Number(e.target.value) || 1)))}
+              onChange={(e) => setCount(e.target.value === "" ? "" : Math.max(1, Math.min(floodMax, Math.trunc(Number(e.target.value)))))}
             />
-            <button type="button" disabled={!!off} onClick={() => run(() => api.flood(count), notify)}>
+            <button type="button" disabled={!!off || !count} onClick={() => count && run(() => api.flood(count), notify)}>
               Flood {count} mock jobs
             </button>
           </div>
@@ -128,16 +147,16 @@ export function ApprovalCards(props: {
   api: Api;
   notify: Notify;
   off?: string;
-  spotlight?: boolean;
+  spotlight?: string | null;
 }) {
-  const { approvals, api, notify, spotlight = false } = props;
+  const { approvals, api, notify, spotlight } = props;
   const off = props.off ?? "";
   if (approvals.length === 0) return null;
   return (
-    <div className={spotlight ? "approvals spotlight" : "approvals"} role="region" aria-label="Approvals needed">
+    <div className="approvals" role="region" aria-label="Approvals needed">
       {approvals.map((a) => (
-        <article className="card" key={a.taskId}>
-          {spotlight && <span className="spotlight-tag">Guided Demo · Click Approve</span>}
+        <article className={spotlight === a.taskId ? "card spotlight" : "card"} key={a.taskId}>
+          {spotlight === a.taskId && <span className="spotlight-tag">Guided Demo · Click Approve</span>}
           <h3>Approval needed</h3>
           <p>{a.name}</p>
           <div className="row compact">

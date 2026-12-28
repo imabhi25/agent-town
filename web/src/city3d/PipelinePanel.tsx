@@ -34,14 +34,14 @@ export function PipelinePanel({
   api,
   notify,
   off = "",
-  spotlightApproval = false,
+  spotlightApproval = null,
 }: {
   model: TownModel;
   demoPlanner?: boolean;
   api?: Api;
   notify?: (r: ApiResult) => void;
   off?: string;
-  spotlightApproval?: boolean;
+  spotlightApproval?: string | null;
 }) {
   if (model.tasks.length === 0) return null;
   const built = model.tasks.filter((t) => t.status === "succeeded").length;
@@ -104,11 +104,11 @@ export function PipelinePanel({
                         <em className="task-status">{taskStatusText(t)}</em>
                         {needsApproval && api && (
                           <div
-                            className={spotlightApproval ? "inline-approval spotlight" : "inline-approval"}
+                            className={spotlightApproval === t.id ? "inline-approval spotlight" : "inline-approval"}
                             role="region"
                             aria-label="Approvals needed"
                           >
-                            {spotlightApproval && (
+                            {spotlightApproval === t.id && (
                               <span className="spotlight-tag">Guided Demo · Click Approve</span>
                             )}
                             <div className="row compact">

@@ -168,6 +168,11 @@ test.describe("backend wakes up", () => {
     await expect(page.getByRole("button", { name: "Happy path" })).toBeVisible();
     await expect(page.getByLabel("Custom goal")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Plan it" })).toHaveCount(0);
+    await page.getByLabel("Live preset", { exact: true }).selectOption("happy-path");
+    await page.getByRole("button", { name: "Run preset" }).click();
+    await expect.poll(() => live.posts).toEqual(['{"preset":"happy-path"}']);
+    await expect(page.locator(".goal-card")).toContainText("Happy path");
+    await expect(page.getByTestId("mode")).toHaveText("Live stream");
   });
 
   test("a typed prompt is sent; a 429 shows a friendly message", async ({ page }) => {
@@ -179,6 +184,9 @@ test.describe("backend wakes up", () => {
     await page.getByRole("button", { name: "Plan it" }).click();
     await expect(page.getByTestId("notice")).toContainText("Daily live-goal cap reached.");
     await expect(page.getByTestId("notice")).toContainText("Pick a preset");
+    await expect(page.getByRole("textbox")).toHaveValue("Plan a weekend in Lisbon");
+    await page.getByRole("button", { name: "Dismiss notice" }).click();
+    await expect(page.getByTestId("notice")).toHaveCount(0);
     await expect(page.locator(".goal-card")).not.toContainText("Planning");
     await expect(page.getByRole("complementary", { name: "Blueprint" })).toContainText("Idle");
     expect(live.posts).toEqual(['{"prompt":"Plan a weekend in Lisbon"}']);

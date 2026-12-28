@@ -13,7 +13,7 @@ import { deriveTown } from "./city3d/townModel";
 import { defaultView, parseViewOverride, prefersReducedMotion, supportsWebGL2, type ViewMode } from "./city3d/webgl";
 import { Connection } from "./connection";
 import { Controller } from "./controller";
-import { ModeBar, PresetPicker, PromptBox, StatusPill } from "./controls";
+import { LivePresets, ModeBar, PresetPicker, PromptBox, StatusPill } from "./controls";
 import { formatEventFeed } from "./eventFeed";
 import { HealthMonitor } from "./health";
 import { Replayer } from "./replay";
@@ -21,7 +21,7 @@ import { TownStore } from "./townStore";
 import type { PresetInfo, Trace } from "./types";
 import "./styles.css";
 
-const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8000";
+const API_URL = ((import.meta.env.VITE_API_URL as string | undefined) || "http://localhost:8000").replace(/\/+$/, "");
 const timers = {
   setTimer: (fn: () => void, ms: number) => setTimeout(fn, ms),
   clearTimer: (t: unknown) => clearTimeout(t as number),
@@ -62,7 +62,7 @@ export function App() {
           },
           s,
         ),
-      submitGoal: (prompt) => api.submitGoal(prompt),
+      submitGoal: (prompt, preset) => preset ? api.submitPresetGoal(preset) : api.submitGoal(prompt),
     });
   }, [api]);
 
@@ -89,6 +89,7 @@ export function App() {
   const pendingLiveDemo = useRef(false);
 
   const [config, setConfig] = useState<PublicConfig | null>(null);
+  const [configError, setConfigError] = useState(false);
   const webgl2 = useMemo(() => supportsWebGL2(), []);
   const [view, setView] = useState<ViewMode>(() =>
     defaultView({ webgl2, reducedMotion: prefersReducedMotion(), override: parseViewOverride(location.search) }),
@@ -98,30 +99,46 @@ export function App() {
   const ui = useSyncExternalStore(ctl.subscribe, ctl.getUi);
 
   useEffect(() => {
-    if (ui.health !== "connected" || config) return;
+    if (ui.health !== "connected") return;
     let live = true;
-    getJson<unknown>(`${API_URL}/config`, 10_000)
-      .then((b) => live && setConfig(parseConfig(b)))
-      .catch(() => undefined);
+    let retry: number | undefined;
+    const load = async () => {
+      try {
+        const body = await getJson<unknown>(`${API_URL}/config`, 10_000);
+        if (!live) return;
+        setConfig(parseConfig(body));
+        setConfigError(false);
+      } catch {
+        if (!live) return;
+        setConfigError(true);
+        retry = window.setTimeout(load, 5_000);
+      }
+    };
+    void load();
     return () => {
       live = false;
+      window.clearTimeout(retry);
     };
-  }, [ui.health, config]);
+  }, [ui.health]);
 
   const store = useSyncExternalStore(ctl.deps.store.subscribe, ctl.deps.store.getView);
   const feed = useMemo(() => formatEventFeed(store.events), [store.events]);
+  const ready = ui.mode === "live" && store.status === "open" && !!store.snapshot;
+  const off = ui.liveOffReason || (ready ? "" : "Connecting to the live event stream…");
+  const chaosOff = config?.embeddedWorkers === false ? "Chaos controls need workers running inside the API." : "";
 
   useEffect(() => {
     if (!pendingLiveDemo.current) return;
-    if (ui.mode === "live" && store.status === "open") {
+    if (ready && !chaosOff) {
       pendingLiveDemo.current = false;
       void chaosDemo.start({ mode: ui.mode, health: ui.health, socketOpen: true });
-    } else if (ui.mode === "recorded" && ui.health !== "connected") {
+    } else if (ui.mode === "recorded" || chaosOff) {
       pendingLiveDemo.current = false;
     }
-  }, [chaosDemo, store.status, ui.health, ui.mode]);
+  }, [chaosDemo, ready, chaosOff, ui.health, ui.mode]);
 
   const demoRunning = isDemoActive(demo.step);
+  const inputUi = { ...ui, liveOffReason: off || (demoRunning ? "Finish or cancel the guided demo first." : "") };
   const goal = ui.mode !== "live" ? undefined
     : demoRunning || demo.step === "complete"
       ? { id: demo.goalId, prompt: "Chaos recovery — pause mid-job, XAUTOCLAIM, approve" }
@@ -134,10 +151,10 @@ export function App() {
   const failed = model.goalStatus === "failed";
   const planning = (!!goal || !!model.goalId) && !failed && !model.tasks.length && !source;
   const demoDisabled =
-    demoRunning ||
-    (ui.mode === "live" && store.status !== "open") ||
+    demoRunning || !!chaosOff || ui.goal?.id === null ||
+    (ui.mode === "live" && !ready) ||
     (ui.mode === "recorded" && ui.health !== "connected");
-  const demoTitle = demoRunning
+  const demoTitle = chaosOff || (demoRunning
     ? "Guided chaos demo is currently running."
     : ui.mode === "recorded"
       ? ui.health === "connected"
@@ -145,26 +162,29 @@ export function App() {
         : ui.health === "waking"
           ? "Currently in recorded-replay mode while the live backend wakes up. Switch to Live once connected."
           : "Currently in recorded-replay mode because the live backend is offline. Switch to Live when connected."
-      : store.status !== "open"
+      : !ready
         ? "Connecting to the live event stream…"
-        : "Submit a goal, kill a worker mid-job, watch XAUTOCLAIM recovery, and approve to finish.";
+        : "Submit a goal, kill a worker mid-job, watch XAUTOCLAIM recovery, and approve to finish.");
 
   const actions = {
-    selectPreset: (id: string) => void ctl.selectPreset(id),
-    goLive: () => ctl.goLive(),
-    goRecorded: () => void ctl.goRecorded(),
+    selectPreset: (id: string) => { chaosDemo.reset(); void ctl.selectPreset(id); },
+    goLive: () => { if (ui.mode !== "live") chaosDemo.reset(); ctl.goLive(); },
+    goRecorded: () => { chaosDemo.reset(); void ctl.goRecorded(); },
     play: () => ctl.play(),
     pause: () => ctl.pause(),
     restart: () => ctl.restart(),
     setSpeed: (s: number) => ctl.setSpeed(s),
-    submitPrompt: (t: string) => {
-      if (demo.step === "complete") chaosDemo.reset();
-      return ctl.submitPrompt(t);
+    submitPrompt: (t: string, preset?: string) => {
+      if (inputUi.liveOffReason) return Promise.resolve(null);
+      chaosDemo.reset();
+      return ctl.submitPrompt(t, preset);
     },
   };
 
   const startDemo = () => {
-    void chaosDemo.start({ mode: ui.mode, health: ui.health, socketOpen: store.status === "open" });
+    if (demoDisabled) return;
+    ctl.clearNotice();
+    void chaosDemo.start({ mode: ui.mode, health: ui.health, socketOpen: ready });
   };
 
   const currentPreset = ui.presets.find((p) => p.preset === ui.preset);
@@ -215,6 +235,7 @@ export function App() {
       <div className="toast-stack">
         <ChaosDemoBanner
           demo={demo}
+          leaseSeconds={config?.leaseSeconds}
           onCancel={() => {
             pendingLiveDemo.current = false;
             chaosDemo.cancel();
@@ -233,11 +254,13 @@ export function App() {
         {ui.notice && (
           <p className="notice toast-notice" role="alert" data-testid="notice">
             {ui.notice}
+            <button type="button" aria-label="Dismiss notice" onClick={() => ctl.clearNotice()}>×</button>
           </p>
         )}
         {viewNotice && (
           <p className="notice toast-notice" role="status" data-testid="view-notice">
             {viewNotice}
+            <button type="button" aria-label="Dismiss view notice" onClick={() => setViewNotice("")}>×</button>
           </p>
         )}
       </div>
@@ -254,9 +277,11 @@ export function App() {
         }}
         state={store}
         api={api}
-        off={ui.liveOffReason}
+        off={off}
+        chaosOff={chaosOff}
+        floodMax={config?.floodMax}
         notify={(r) => ctl.report(r)}
-        spotlightApproval={demo.step === "approval"}
+        spotlightApproval={demo.step === "approval" ? demo.approvalTaskId : null}
         renderLeftPanel={({ overlay, chaosControls, dlqControls }) => (
           <aside className="panel panel-left" aria-label="Controls and event log">
             <header className="brand">
@@ -304,13 +329,18 @@ export function App() {
 
             {leftTab === "demo" ? (
               <div className="tab-body" role="tabpanel" aria-label="Demo">
-                {config?.planner === "gemini" && <PromptBox ui={ui} a={actions} />}
+                {configError && ui.mode === "live" && <p role="status" className="muted">Retrying live settings…</p>}
+                {config?.planner === "gemini" && <PromptBox ui={inputUi} a={actions} />}
+                {ui.mode === "live" && config?.planner === "fixed" && (
+                  <LivePresets ui={inputUi} a={actions} presets={config.presets.length ? config.presets : ui.presets} />
+                )}
 
                 <div className="goal-card" aria-live="polite">
                   <span className="goal-kicker">
                     {ui.mode === "live" ? "Active Goal" : "Trace Scenario"}
                     {planning && " · Planning"}
-                    {goal && failed && " · Failed"}
+                    {failed && " · Failed"}
+                    {model.goalStatus === "succeeded" && " · Complete"}
                   </span>
                   <p className="goal-text">
                     {ui.mode === "live"
@@ -325,7 +355,7 @@ export function App() {
 
                 <section className="event-stream-wrap" aria-labelledby="stream-h">
                   <div className="subhead">
-                    <h3 id="stream-h">Live Event Stream</h3>
+                    <h3 id="stream-h">{ui.mode === "live" ? "Live" : "Recorded"} Event Stream</h3>
                     <span className="muted mono">{feed.length}</span>
                   </div>
                   {feed.length === 0 ? (

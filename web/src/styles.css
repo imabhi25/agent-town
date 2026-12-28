@@ -353,7 +353,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .prompt label { display: grid; gap: 5px; font-size: 0.76rem; font-weight: 600; }
 .prompt, .prompt label, .subpanel { grid-template-columns: minmax(0, 1fr); }
 .prompt-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
-.prompt-row input { width: 100%; min-width: 0; padding: 5px 7px; font-size: 0.73rem; }
+.prompt-row input, .prompt-row select { width: 100%; min-width: 0; padding: 5px 7px; font-size: 0.73rem; }
 .prompt-row button { flex: none; padding: 4px 8px; font-size: 0.75rem; min-height: 29px; }
 .prompt-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .example-chip {
@@ -541,7 +541,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   0%, 100% { box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.25); }
   50% { box-shadow: 0 0 0 6px rgba(124, 58, 237, 0.42); }
 }
-.spotlight, .approvals.spotlight .card {
+.spotlight, .approvals .card.spotlight {
   border-color: var(--violet) !important;
   animation: spotlight-pulse 1.6s ease-in-out infinite;
 }
@@ -569,6 +569,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   pointer-events: none;
 }
 .toast-stack > * { pointer-events: auto; }
+.toast-notice { display: flex; align-items: center; gap: 8px; justify-content: space-between; overflow-wrap: anywhere; }
+.toast-notice button { font-size: 1rem; line-height: 1; min-width: 28px; }
 
 .demo-toast {
   padding: 9px 12px;
@@ -800,7 +802,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     order: 4;
   }
   .tab-body { flex: none; overflow: visible; padding: 0; }
-  .prompt-row input { font-size: 1rem; }
+  .prompt-row input, .prompt-row select { font-size: 1rem; }
   .prompt-row button { padding-inline: 14px; min-height: 38px; }
   .event-stream-wrap { max-height: 260px; }
   .panel-right {
@@ -831,5 +833,5 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto; }
-  .spotlight, .approvals.spotlight .card { animation: none; }
+  .spotlight, .approvals .card.spotlight { animation: none; }
 }
