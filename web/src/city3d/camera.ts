@@ -13,29 +13,37 @@ export const AZIMUTH = 45;
  * (85%) of the viewport width and it never takes more than 94% of the height. Found by bisection.
  */
 export function fitDistance(boardW: number, boardD: number, aspect: number, fill = 0.85): number {
+  return fitFrame(boardW, boardD, aspect, fill, false).distance;
+}
+
+/** Perspective makes the nearest corner extend farther down than the far one
+ * extends up. Center the projected board, leaving room for the trees at the rim. */
+export function fitFrame(boardW: number, boardD: number, aspect: number, fill = 0.93, center = true) {
   const cam = new PerspectiveCamera(FOV, aspect, 0.5, 400);
   const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => new Vector3((sx * boardW) / 2, -0.6, (sz * boardD) / 2));
-  const fits = (d: number) => {
+  const bounds = (d: number) => {
     const [x, y, z] = cameraPosition(d);
     cam.position.set(x, y, z);
     cam.lookAt(0, 0, 0);
     cam.updateMatrixWorld(true);
     cam.updateProjectionMatrix();
-    let mx = 0, my = 0;
+    let mx = 0, bottom = Infinity, top = -Infinity;
     for (const c of corners) {
       const p = c.clone().project(cam);
       mx = Math.max(mx, Math.abs(p.x));
-      my = Math.max(my, Math.abs(p.y));
+      bottom = Math.min(bottom, p.y);
+      top = Math.max(top, p.y);
     }
-    return mx <= fill && my <= 0.94;
+    const fitsY = center ? top - bottom <= 1.72 : Math.max(-bottom, top) <= 0.94;
+    return { fits: mx <= fill && fitsY, shiftY: center ? -(bottom + top) / 4 : 0 };
   };
-  let lo = 8, hi = 300;
+  let lo = 8, hi = Math.max(300, 120 / aspect);
   for (let i = 0; i < 40; i++) {
     const mid = (lo + hi) / 2;
-    if (fits(mid)) hi = mid;
+    if (bounds(mid).fits) hi = mid;
     else lo = mid;
   }
-  return hi;
+  return { distance: hi, shiftY: bounds(hi).shiftY };
 }
 
 /** Zoom limits are relative to the fit distance, so any screen size zooms the same amount. */

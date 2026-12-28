@@ -1,6 +1,6 @@
 // Bright daylight architectural palette (matching the Groundwork 3D & Stitch light-mode style).
 export const ZONE_COLORS = ["#5BC797", "#EAB949", "#9B82F3", "#F0946D", "#60B2F5", "#EC87A3"];
-export const ZONE_PADS = ["#E6F7EE", "#FDF5DC", "#F0EBFE", "#FDEEE6", "#E7F4FE", "#FCEAF0"];
+export const ZONE_PADS = ["#D3F3E1", "#FFF0C2", "#E6DDFF", "#FFE1D1", "#D8EDFF", "#FFDEEA"];
 export const WORKER_TAG_COLORS = ["#2563EB", "#16A34A", "#7C3AED", "#EA580C", "#0891B2", "#DB2777"];
 export const FOREMAN_TAG_COLOR = "#6D28D9";
 

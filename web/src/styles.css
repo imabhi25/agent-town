@@ -100,6 +100,12 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .map canvas { display: block; width: 100% !important; height: 100% !important; }
 .loading3d { position: absolute; inset: 0; display: grid; place-items: center; }
 
+/* Both renderers measure the actual, unobstructed canvas. Keep the zoom controls
+   outside it so changing the viewport never moves a district behind a panel. */
+@media (min-width: 961px) {
+  .map { position: absolute; inset: 62px 270px 60px 305px; width: auto; height: auto; }
+}
+
 /* Top floating frosted pill bar */
 .top-pill {
   position: fixed;
@@ -243,6 +249,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .proof span:nth-child(3) b { color: #15803d; }
 .proof-link { grid-column: 1 / -1; display: flex; justify-content: space-between; }
 .proof-link strong { color: var(--violet-hover); }
+.proof-link svg { vertical-align: -1px; }
 .proof:hover strong { text-decoration: underline; }
 .mode-chip {
   font-size: 0.7rem;
@@ -625,14 +632,16 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   font-size: 0.8rem;
 }
 
-/* Bottom floating frosted-white stats pill (strictly single-line) */
+/* Let status segments wrap together so pending approvals always remain visible. */
 .bottom-bar {
   position: fixed;
   bottom: 14px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
-  max-width: calc(100vw - 610px);
+  width: max-content;
+  max-width: calc(100vw - 590px);
+  margin-left: 17px;
   pointer-events: none;
 }
 .stats-pill {
@@ -645,9 +654,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   box-shadow: var(--shadow);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.76rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: center;
+  line-height: 1.4;
   pointer-events: auto;
 }
 .stats-pill .stat-seg { white-space: nowrap; display: inline-block; }
@@ -702,6 +710,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   pointer-events: none;
 }
 .label3d.zone { flex-direction: row; align-items: center; gap: 5px; }
+.label3d.zone strong { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .label3d .done-check { font-size: 10px; color: var(--green); font-weight: 700; }
 .lot-title3d { max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .label3d.small { font-size: 10px; padding: 2px 7px; font-weight: 600; }
@@ -722,10 +731,20 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
   pointer-events: none;
 }
-.worker-tag.idle {
-  padding: 1px 5px;
-  font-size: 8.5px;
-  opacity: 0.92;
+.worker-tag span { max-width: 104px; overflow: hidden; text-overflow: ellipsis; }
+.worker-tag.marker { padding: 2px; border: 1px solid white; }
+.worker-tag.marker span { display: none; }
+
+@media (min-width: 961px) and (max-width: 1160px) {
+  .panel-left, .panel-right { top: 65px; }
+  .panel-right { max-height: calc(100vh - 130px); }
+  .stats-pill { font-size: 0.7rem; padding-inline: 9px; }
+  .label3d.zone { font-size: 10px; padding: 2px 5px; }
+  .label3d.zone strong { max-width: 72px; }
+}
+@media (min-width: 961px) and (max-height: 480px) {
+  .panel-left { overflow-y: auto; }
+  .tab-body { flex: none; overflow-y: visible; }
 }
 
 /* Responsive mobile/tablet layout: clean stack with zero horizontal overflow */
@@ -774,10 +793,13 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     overflow: hidden;
     order: 1;
   }
+  .map { position: absolute; inset: 40px 0 0; height: auto; }
   .bottom-bar {
     position: static;
     transform: none;
+    width: 100%;
     max-width: 100%;
+    margin: 0;
     order: 2;
   }
   .stats-pill {
@@ -811,6 +833,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     max-height: none;
     order: 5;
   }
+  .panel-right:has(.inline-approval, .approvals) { order: 3; }
   .label3d.zone {
     font-size: 9px;
     padding: 1px 5px;
@@ -820,7 +843,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .worker-tag.idle { display: none; }
+  .worker-tag.marker { display: none; }
 }
 
 @media (max-width: 520px) {

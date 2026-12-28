@@ -7,7 +7,7 @@ import { PipelinePanel } from "./city3d/PipelinePanel";
 import type { TownModel } from "./city3d/townModel";
 import type { ViewMode } from "./city3d/webgl";
 import { ApprovalCards, ChaosPanel, DeadLetters, Legend } from "./components";
-import { CityRenderer } from "./renderer";
+import type { CityRenderer } from "./renderer";
 import { Scene, type DeadJob, type PendingApproval, type SceneSummary } from "./scene";
 import type { StoreState } from "./store";
 
@@ -95,6 +95,7 @@ export function CityMap({
   offRef.current = off || chaosOff;
   const [overlay, setOverlay] = useState<MapOverlay>(EMPTY);
   const [notice, setNotice] = useState("");
+  const [mapError, setMapError] = useState(false);
   const [zoomCmd, setZoomCmd] = useState<ZoomCmd | null>(null);
 
   const notify = (r: ApiResult) => (report ? report(r) : setNotice(r.ok ? "" : r.message));
@@ -113,7 +114,7 @@ export function CityMap({
   };
 
   useEffect(() => {
-    if (view !== "3d") return;
+    if (view !== "3d" && !mapError) return;
     const scene = new Scene();
     let last = -1;
     const tick = () => {
@@ -131,29 +132,40 @@ export function CityMap({
       clearInterval(id);
       delete window.__town;
     };
-  }, [view]);
+  }, [view, mapError]);
 
   useEffect(() => {
-    if (view !== "2d" || !host.current) return;
-    const renderer = new CityRenderer(host.current, {
-      getState: () => stateRef.current,
-      onChange: () => showOverlay(renderer.scene),
-      onWorkerTap,
+    if (view !== "2d" || mapError || !host.current) return;
+    const container = host.current;
+    let disposed = false;
+    // The default 3D view does not need Pixi. Load it only for the 2D map.
+    void import("./renderer").then(async ({ CityRenderer }) => {
+      if (disposed) return;
+      const renderer = new CityRenderer(container, {
+        getState: () => stateRef.current,
+        onChange: () => showOverlay(renderer.scene),
+        canStopWorker: () => !offRef.current,
+        onWorkerTap,
+      });
+      rendererRef.current = renderer;
+      await renderer.init();
+      if (disposed) return;
+      window.__town = {
+        get fps() { return renderer.fps; },
+        summary: () => renderer.scene.summary(),
+      };
+    }).catch(() => {
+      if (!disposed) setMapError(true);
     });
-    rendererRef.current = renderer;
-    window.__town = {
-      get fps() {
-        return renderer.fps;
-      },
-      summary: () => renderer.scene.summary(),
-    };
-    void renderer.init();
     return () => {
+      disposed = true;
+      rendererRef.current?.destroy();
       rendererRef.current = null;
-      renderer.destroy();
       delete window.__town;
     };
-  }, [view]);
+  }, [view, mapError]);
+
+  useEffect(() => { setZoomCmd(null); }, [view]);
 
   const handleZoom = (action: ZoomCmd["action"]) => {
     if (view === "3d") {
@@ -189,12 +201,19 @@ export function CityMap({
     <div className="town-workspace">
       <div className="canvas-layer">
         {view === "2d" ? (
-          <div className="map" ref={host} data-testid="map" />
+          <div className="map" ref={host} data-testid="map">
+            {mapError && (
+              <div className="loading3d" role="alert">
+                <p>The map could not start. The Blueprint and event stream are still available.</p>
+                <button type="button" onClick={() => setMapError(false)}>Retry map</button>
+              </div>
+            )}
+          </div>
         ) : (
           <div className="map map3d" data-testid="map3d">
             <Boundary3D onFail={(why) => onViewFail?.(why)}>
               <Suspense fallback={<p className="muted loading3d">Loading the 3D city…</p>}>
-                <Scene3D model={model} onWorkerTap={onWorkerTap} zoomCmd={zoomCmd} />
+                <Scene3D model={model} onWorkerTap={off || chaosOff ? undefined : onWorkerTap} zoomCmd={zoomCmd} />
               </Suspense>
             </Boundary3D>
           </div>

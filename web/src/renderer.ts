@@ -30,6 +30,7 @@ export interface RendererHooks {
   getState: () => StoreState;
   onChange: () => void; // scene changed in a way the DOM overlays care about
   onWorkerTap: (workerId: string) => void;
+  canStopWorker: () => boolean;
 }
 
 const lerpColor = (a: number, b: number, t: number): number => {
@@ -55,7 +56,10 @@ export class CityRenderer {
   private lastSnapshot: unknown = null;
   private lastVersion = -1;
   private destroyed = false;
+  private ready = false;
   private zoomFactor = 1;
+  private compact = false;
+  private canStopWorker = false;
 
   constructor(private host: HTMLElement, private hooks: RendererHooks) {}
 
@@ -64,6 +68,7 @@ export class CityRenderer {
       backgroundAlpha: 0,
       resizeTo: this.host,
       antialias: true,
+      preference: ["webgl", "canvas"],
       autoDensity: true,
       resolution: Math.min(2, window.devicePixelRatio || 1),
     });
@@ -71,6 +76,7 @@ export class CityRenderer {
       this.app.destroy(true);
       return;
     }
+    this.ready = true;
     this.host.appendChild(this.app.canvas);
     this.app.canvas.setAttribute("aria-hidden", "true"); // the DOM summary is the accessible view
     this.app.stage.addChild(this.world);
@@ -82,11 +88,8 @@ export class CityRenderer {
 
   destroy(): void {
     this.destroyed = true;
-    try {
-      this.app.destroy(true, { children: true });
-    } catch {
-      /* init may not have finished */
-    }
+    if (this.ready) this.app.destroy(true, { children: true });
+    this.ready = false;
   }
 
   // ---- one-time construction ---------------------------------------------------------------
@@ -124,7 +127,7 @@ export class CityRenderer {
     this.gateArm.position.set(GATE.x, GATE.y + GATE.h / 2);
     const post = new Graphics().circle(GATE.x, GATE.y + GATE.h / 2, 9).fill(PALETTE.ink);
     this.world.addChild(this.gateArm, post);
-    this.text("gate", "circuit: open", GATE.x - 4, GATE.y - GATE.h / 2 - 18, 12, 0.5);
+    this.text("gate", "", GATE.x - 25, GATE.y - GATE.h / 2 - 18, 12, 0.5);
 
     // Worker pool: a container per worker (body sprite + number), all created now and reused.
     const bodyTex = this.app.renderer.generateTexture(
@@ -139,7 +142,7 @@ export class CityRenderer {
       c.addChild(body, label);
       c.visible = false;
       c.eventMode = "static";
-      c.cursor = "pointer";
+      c.cursor = "default";
       c.on("pointertap", () => {
         const w = this.scene.pool[i];
         if (w.active && w.dying === 0) this.hooks.onWorkerTap(w.id);
@@ -205,22 +208,33 @@ export class CityRenderer {
   }
 
   private layout(): void {
+    if (!this.ready) return;
     const { width, height } = this.app.screen;
-    // On desktop, frame the 2D schematic inside the unobstructed area between the floating left/right
-    // panels and top/bottom bars so no node sits underneath a panel at default zoom.
-    const desktop = width > 960;
-    const padL = desktop ? 312 : 12;
-    const padR = desktop ? 276 : 12;
-    const padT = desktop ? 72 : 12;
-    const padB = desktop ? 64 : 12;
-    const availW = Math.max(240, width - padL - padR);
-    const availH = Math.max(200, height - padT - padB);
-    const base = Math.min(availW / WORLD_W, availH / WORLD_H) * 0.96;
-    const s = base * this.zoomFactor;
+    const base = Math.min(width / WORLD_W, height / WORLD_H);
+    const s = Math.max(0.1, base * this.zoomFactor);
     this.world.scale.set(s);
-    const cx = padL + availW / 2;
-    const cy = padT + availH / 2;
-    this.world.position.set(cx - (WORLD_W * s) / 2, cy - (WORLD_H * s) / 2);
+    this.world.position.set((width - WORLD_W * s) / 2, (height - WORLD_H * s) / 2);
+    // Avoid shrinking the labels along with the board on phones. Show the
+    // essential name and count in each small tile, with details in the stats bar.
+    this.compact = s < 0.8;
+    for (const b of Object.values(BUILDINGS)) {
+      const title = this.texts.get(`label:${b.id}`)!;
+      const caption = this.texts.get(`caption:${b.id}`)!;
+      const count = this.texts.get(`count:${b.id}`);
+      title.text = this.compact && b.id === "downstream" ? "LLM" : b.label;
+      title.style.fontSize = Math.max(15, Math.min(33, 11 / s));
+      title.y = this.compact
+        ? b.y - (b.id === "yard" ? 60 : b.id === "planner" || b.id === "downstream" ? 0 : 20)
+        : b.y - b.h / 2 + 14;
+      caption.visible = !this.compact;
+      if (count) {
+        count.style.fontSize = Math.max(13, Math.min(30, 10 / s));
+        count.y = b.y + (this.compact ? 18 : b.h / 2 - 12);
+      }
+    }
+    const gate = this.texts.get("gate")!;
+    gate.style.fontSize = Math.max(12, Math.min(28, 10 / s));
+    gate.y = this.compact ? 155 : 177;
   }
 
   // ---- per frame ---------------------------------------------------------------------------
@@ -251,6 +265,12 @@ export class CityRenderer {
 
   private draw(): void {
     const sc = this.scene;
+    const canStop = this.hooks.canStopWorker();
+    if (this.canStopWorker !== canStop) {
+      this.canStopWorker = canStop;
+      for (const worker of this.workers) worker.cursor = canStop ? "pointer" : "default";
+    }
+    this.setText("caption:yard", canStop ? "click a worker to stop it" : "worker pool");
     for (let i = 0; i < MAX_WORKERS; i++) {
       const w = sc.pool[i];
       const s = this.workers[i];
@@ -265,21 +285,23 @@ export class CityRenderer {
       const persona = workerPersona(w.id);
       const mono = ROLE_MONOS[persona] ?? persona.slice(0, 2);
       if (lab.text !== mono) lab.text = mono;
+      lab.visible = this.world.scale.x >= 0.6;
       s.alpha = w.dying > 0 ? w.dying : 1;
       s.scale.set(w.dying > 0 ? 0.6 + 0.4 * w.dying : 1);
     }
     // Pulses: a building swells briefly when an event touches it.
     this.bodies[0].scale.set(1 + sc.plannerPulse * 0.06); // planner
     this.bodies[1].scale.set(1 + sc.queuePulse * 0.06); // queue
-    for (let i = 0; i < QUEUE_TOKENS; i++) this.queueTokens[i].visible = i < sc.queueDepth;
-    for (let i = 0; i < DLQ_TOKENS; i++) this.dlqTokens[i].visible = i < sc.dead;
-    this.setText("count:queue", `${sc.queueDepth} waiting`);
-    this.setText("count:done", `${sc.done} done`);
-    this.setText("count:dlq", `${sc.dead} dead`);
+    for (let i = 0; i < QUEUE_TOKENS; i++) this.queueTokens[i].visible = !this.compact && i < sc.queueDepth;
+    for (let i = 0; i < DLQ_TOKENS; i++) this.dlqTokens[i].visible = !this.compact && i < sc.dead;
+    this.setText("count:queue", this.compact ? String(sc.queueDepth) : `${sc.queueDepth} waiting`);
+    this.setText("count:done", this.compact ? String(sc.done) : `${sc.done} done`);
+    this.setText("count:dlq", this.compact ? String(sc.dead) : `${sc.dead} dead`);
     this.setText("count:planner", "");
     // Gate: vertical when closed, swung flat when open; red when closed, green when open.
     this.gateArm.rotation = (1 - sc.gate) * (Math.PI / 2);
     this.gateArm.tint = lerpColor(PALETTE.gateOpen, PALETTE.gateClosed, sc.gate);
-    this.setText("gate", sc.gate > 0.5 ? "circuit TRIPPED: gate shut" : "circuit ok: gate open");
+    this.setText("gate", this.compact ? (sc.gate > 0.5 ? "Tripped" : "Open")
+      : sc.gate > 0.5 ? "Circuit tripped" : "Circuit OK");
   }
 }

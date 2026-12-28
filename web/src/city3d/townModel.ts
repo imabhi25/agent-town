@@ -10,7 +10,7 @@
 //  - a task has no zone field, so the zone is the DAG stage = 1 + deepest stage of its dependencies;
 //  - job events carry job_id + worker; the job -> task link is only `task.queued {job_id, task_id}`;
 //  - jobs with no task (planner job, flood jobs) belong to the Foreman, not a zone.
-import { LAYOUT, zoneForStage } from "./town";
+import { zones as districts } from "../../../docs/reference/town-layout.json";
 import { liveChanges, type StoreState } from "../store";
 import type { TownEvent } from "../types";
 
@@ -357,7 +357,7 @@ export function deriveTown(
   const next = new Map<number, number>();
   for (const t of list) {
     t.stage = stages.get(t.id) ?? 1;
-    t.zone = LAYOUT.zones.indexOf(zoneForStage(t.stage)) + 1;
+    t.zone = Math.min(t.stage, districts.length);
     t.slot = next.get(t.zone) ?? 0;
     next.set(t.zone, t.slot + 1);
   }

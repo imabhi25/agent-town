@@ -299,7 +299,11 @@ export function App() {
                 <span><b>10,000</b> jobs</span>
                 <span><b>759</b> crashes</span>
                 <span><b>0</b> lost</span>
-                <span className="proof-link">TLA+ model checked <strong>GitHub ↗</strong></span>
+                <span className="proof-link">TLA+ model checked <strong>GitHub{" "}
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                    <path d="M2 8 8 2M2 2h6v6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  </svg>
+                </strong></span>
               </a>
             </header>
 

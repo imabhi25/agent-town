@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import { cameraPosition, FOV, fitDistance, zoomRange } from "./camera";
+import { AZIMUTH, cameraPosition, FOV, fitFrame, zoomRange } from "./camera";
 import { LAYOUT } from "./town";
 import { TownStatic, type Plan, type Quality } from "./TownStatic";
 import { TownLive } from "./TownLive";
@@ -28,6 +28,7 @@ declare global {
 
 function Probe() {
   const acc = useRef({ t: 0, n: 0 });
+  useEffect(() => () => { delete window.__town3d; }, []);
   useFrame(({ gl }, dt) => {
     const a = acc.current;
     a.t += dt;
@@ -45,24 +46,25 @@ function Probe() {
   return null;
 }
 
-/** Balanced framing so the entire town + district labels sit clearly between the floating panels. */
-const VIEW = 0.74;
+const azimuth = -THREE.MathUtils.degToRad(AZIMUTH);
 
 function Rig({ zoomCmd }: { zoomCmd?: ZoomCmd | null }) {
   const { camera, size, controls } = useThree();
   const last = useRef<number | null>(null);
+  const applied = useRef<number | null>(null);
 
   useEffect(() => {
-    const desktop = size.width > 960;
-    // Account for left (285px) + right (250px) floating panels on desktop so side labels never clip.
-    const effectiveW = desktop ? Math.max(360, size.width - 560) : size.width;
-    const effectiveH = desktop ? Math.max(320, size.height - 135) : size.height;
-    const fit = fitDistance(LAYOUT.board.w * VIEW, LAYOUT.board.d * VIEW, effectiveW / Math.max(1, effectiveH), desktop ? 0.84 : 0.7);
-    const ratio = last.current ? camera.position.length() / last.current : 1;
-    const [x, y, z] = cameraPosition(fit * ratio);
-    camera.position.set(x, y, z);
-    camera.lookAt(0, 0, 0);
+    if (!size.width || !size.height || !(camera instanceof THREE.PerspectiveCamera)) return;
+    const { distance: fit, shiftY } = fitFrame(LAYOUT.board.w, LAYOUT.board.d, size.width / size.height);
+    camera.setViewOffset(size.width, size.height, 0, shiftY * size.height, size.width, size.height);
     const c = controls as unknown as { minDistance: number; maxDistance: number; target: THREE.Vector3; update: () => void } | null;
+    const target = c?.target ?? new THREE.Vector3();
+    if (last.current) {
+      camera.position.sub(target).multiplyScalar(fit / last.current).add(target);
+    } else {
+      camera.position.set(...cameraPosition(fit));
+      camera.lookAt(target);
+    }
     if (c) {
       const r = zoomRange(fit);
       c.minDistance = r.min;
@@ -73,8 +75,9 @@ function Rig({ zoomCmd }: { zoomCmd?: ZoomCmd | null }) {
   }, [camera, size.width, size.height, controls]);
 
   useEffect(() => {
-    if (!zoomCmd) return;
-    const fit = last.current ?? fitDistance(LAYOUT.board.w * VIEW, LAYOUT.board.d * VIEW, size.width / Math.max(1, size.height));
+    if (!zoomCmd || applied.current === zoomCmd.seq || !last.current) return;
+    applied.current = zoomCmd.seq;
+    const fit = last.current;
     const { min, max } = zoomRange(fit);
     const c = controls as unknown as { target: THREE.Vector3; update: () => void } | null;
     if (zoomCmd.action === "reset") {
@@ -122,19 +125,20 @@ export default function Scene3D({
   return (
     <Canvas
       shadows="soft"
-      dpr={[1, 2]}
-      camera={{ fov: FOV, near: 0.5, far: 220, position: cameraPosition(38) }}
-      gl={{ alpha: true, antialias: true, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
+      dpr={[1, 1.5]}
+      camera={{ fov: FOV, near: 0.5, far: 600, position: cameraPosition(38) }}
+      flat
+      gl={{ alpha: true, antialias: true, powerPreference: "high-performance" }}
       data-testid="canvas3d"
     >
       {/* Bright daylight studio lighting over the transparent dot-grid backdrop */}
-      <hemisphereLight args={["#ffffff", "#dde3f0", 1.35]} />
+      <hemisphereLight args={["#ffffff", "#dde3f0", 1.6]} />
       <directionalLight
         position={[16, 34, 20]}
-        intensity={1.15}
+        intensity={1.35}
         color="#fffcf5"
         castShadow={quality === "high"}
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={[1024, 1024]}
         shadow-bias={-0.0004}
         shadow-radius={4}
         shadow-camera-left={-22}
@@ -153,8 +157,8 @@ export default function Scene3D({
         dampingFactor={0.12}
         minPolarAngle={0.45}
         maxPolarAngle={1.1}
-        minAzimuthAngle={-0.5}
-        maxAzimuthAngle={0.5}
+        minAzimuthAngle={azimuth - 0.5}
+        maxAzimuthAngle={azimuth + 0.5}
         screenSpacePanning={false}
         onChange={(e) => {
           const c = e?.target as { target: THREE.Vector3 } | undefined;
