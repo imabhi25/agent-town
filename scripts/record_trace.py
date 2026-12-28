@@ -38,6 +38,7 @@ from app.loadgen import submit_mock_jobs
 from app.providers.mock_llm import MockLLM
 from app.recovery import RecoveryConfig
 from app.retry import DELAYED_KEY, DLQ_STREAM, RetryPolicy
+from app.scratch import disposable_url
 from app.trace import Trace, check_trace
 from app.worker import WorkerPool
 
@@ -280,8 +281,10 @@ async def record_once(pool, redis, preset: str, seed: int) -> Trace:
 
 
 async def main(args: argparse.Namespace) -> bool:
-    pool = await create_pool(min_size=1, max_size=10)
-    redis = from_url(settings.redis_url, decode_responses=True)
+    url = disposable_url("DATABASE_URL", settings.database_url)
+    redis_url = disposable_url("REDIS_URL", settings.redis_url)
+    pool = await create_pool(min_size=1, max_size=10, url=url)
+    redis = from_url(redis_url, decode_responses=True)
     try:
         if await pool.fetchval("SELECT count(*) FROM jobs") and not args.reset:
             print("The jobs table is not empty. Re-run with --reset to wipe it first.")

@@ -18,7 +18,7 @@ async def test_no_group_after_a_wipe_counts_as_nothing_pending(redis):
     await redis.xreadgroup(GROUP, "w1", {STREAM: ">"}, count=1)
     assert await pending_messages(redis) == 1
 
-    await redis.flushall()  # the wipe: stream, group and its pending list are gone
+    await redis.flushdb()  # the wipe: stream, group and its pending list are gone
     with pytest.raises(ResponseError, match="NOGROUP"):
         await redis.xpending(STREAM, GROUP)  # what the campaign used to call
     assert await pending_messages(redis) == 0
@@ -27,7 +27,7 @@ async def test_no_group_after_a_wipe_counts_as_nothing_pending(redis):
 async def test_stream_recreated_by_xadd_but_no_group_yet(redis):
     # After a wipe the dispatcher can XADD (recreating the stream) before a worker recreates
     # the group: still NOGROUP, still nothing pending.
-    await redis.flushall()
+    await redis.flushdb()
     await redis.xadd(STREAM, {"job_id": "j1"})
     assert await pending_messages(redis) == 0
 
@@ -37,7 +37,7 @@ async def test_stream_recreated_by_xadd_but_no_group_yet(redis):
 
 
 async def test_other_redis_errors_are_not_swallowed(redis):
-    await redis.flushall()
+    await redis.flushdb()
     await redis.set(STREAM, "not a stream")
     with pytest.raises(ResponseError, match="WRONGTYPE"):
         await pending_messages(redis)

@@ -45,6 +45,7 @@ from app.chaos import submit_jobs
 from app.config import settings
 from app.db import create_pool
 from app.recovery import heartbeat_key
+from app.scratch import disposable_url
 
 LATENCY = (0.05, 0.2)  # mock provider seconds per call, as in bench/
 MEAN_LATENCY = sum(LATENCY) / 2
@@ -66,7 +67,7 @@ class Stack:
 
     def __init__(self, port: int, workers: int, production_clocks: bool = False):
         self.redis_srv = RedisServer(port)
-        self.url = f"redis://localhost:{port}/0"
+        self.url = f"redis://127.0.0.1:{port}/0"
         flags = ["--latency", str(LATENCY[0]), str(LATENCY[1])]
         if production_clocks:
             flags.append("--production-clocks")
@@ -75,18 +76,22 @@ class Stack:
         self.n = workers
 
     async def __aenter__(self) -> Self:
-        self.redis_srv.start()
-        await self.redis_srv.wait_ready()
         self.redis = from_url(self.url, decode_responses=True)
-        self.procs.start_dispatcher()
-        ids = [self.procs.start_worker() for _ in range(self.n)]
-        # Ready = every worker has written its first heartbeat (it does so before reading).
-        deadline = time.monotonic() + 30
-        while not all([await self.redis.exists(heartbeat_key(w)) for w in ids]):
-            if time.monotonic() > deadline:
-                raise RuntimeError("workers did not start")
-            await asyncio.sleep(0.05)
-        return self
+        try:
+            self.redis_srv.start()
+            await self.redis_srv.wait_ready()
+            self.procs.start_dispatcher()
+            ids = [self.procs.start_worker() for _ in range(self.n)]
+            # Ready = every worker has written its first heartbeat before reading.
+            deadline = time.monotonic() + 30
+            while not all([await self.redis.exists(heartbeat_key(w)) for w in ids]):
+                if time.monotonic() > deadline:
+                    raise RuntimeError("workers did not start")
+                await asyncio.sleep(0.05)
+            return self
+        except BaseException:
+            await self.__aexit__()
+            raise
 
     async def __aexit__(self, *exc) -> None:
         await self.redis.aclose()
@@ -208,15 +213,16 @@ async def main(args: argparse.Namespace) -> int:
     if shutil.which("redis-server") is None:
         print("redis-server not found on PATH")
         return 2
-    pool = await create_pool(min_size=1, max_size=5)
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("")
+    url = disposable_url("DATABASE_URL", settings.database_url)
+    pool = await create_pool(min_size=1, max_size=5, url=url)
     run = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     try:
         if await pool.fetchval("SELECT count(*) FROM jobs") and not args.reset:
             print("The jobs table is not empty. Re-run with --reset to wipe it first.")
             return 2
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("")
         meta = {
             "kind": "meta",
             "run": run,

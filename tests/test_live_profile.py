@@ -181,7 +181,7 @@ async def test_reconcile_requeues_jobs_after_a_redis_flush(client, pool, redis):
     await publish_events(pool, redis)
     assert await redis.xlen(STREAM) == 1
 
-    await redis.flushall()  # Redis loses everything: the job message and the events
+    await redis.flushdb()  # Redis loses everything: the job message and the events
     assert await redis.xlen(STREAM) == 0
 
     result = await reconcile(pool, redis)
@@ -212,7 +212,7 @@ async def test_reconcile_leaves_present_finished_and_already_queued_jobs_alone(c
     done = await _make_job(client, "done")
     await pool.execute("UPDATE jobs SET status = 'succeeded' WHERE id = $1::uuid", done)
     await publish_pending(pool, redis)
-    await redis.flushall()
+    await redis.flushdb()
     # `kept` is back in the stream; `lost` is not; `done` is finished and must be ignored.
     await redis.xadd(STREAM, {"job_id": kept, "type": "llm.mock", "payload": "{}"})
     assert (await reconcile(pool, redis))["jobs"] == 1
@@ -229,7 +229,7 @@ async def test_reconcile_finds_retries_lost_from_the_delayed_set(client, pool, r
     await redis.zadd("jobs:delayed", {job_id: time.time() + 60})
     await publish_pending(pool, redis)
     assert (await reconcile(pool, redis))["jobs"] == 0  # present in the delayed set
-    await redis.flushall()
+    await redis.flushdb()
     assert (await reconcile(pool, redis))["jobs"] == 1
 
 
@@ -238,7 +238,7 @@ async def test_workers_recreate_a_lost_consumer_group_and_carry_on(client, pool,
     await workers.start()
     try:
         await asyncio.sleep(0.2)
-        await redis.flushall()  # stream and group vanish under the running workers
+        await redis.flushdb()  # stream and group vanish under the running workers
         job_id = await _make_job(client, "k")
         await publish_pending(pool, redis)  # XADD recreates the stream, but not the group
         await _wait_for(
@@ -264,7 +264,7 @@ async def test_reconcile_after_flush_keeps_a_planned_goal_progressing(client, po
             conn, UUID(goal_id), plan, "mock"
         )  # t1 is queued, its job is in the outbox
     await publish_pending(pool, redis)
-    await redis.flushall()
+    await redis.flushdb()
     assert (await reconcile(pool, redis))["jobs"] == 1
     await publish_pending(pool, redis)
     task_payload = json.loads(await pool.fetchval("SELECT payload FROM jobs WHERE type = 'task'"))

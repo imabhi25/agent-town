@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.config import Settings
+from app.scratch import disposable_url
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("e2e_backend", ROOT / "scripts" / "e2e_backend.py")
@@ -30,11 +31,25 @@ def test_local_urls_may_be_reset(url):
     [
         "postgresql://owner@ep-cool-1234-pooler.us-east-2.aws.neon.tech/neondb",
         "rediss://fancy-cat-1234.upstash.io:6379",
+        "postgresql://localhost/db?host=db.example.com",
     ],
 )
 def test_refuses_to_wipe_a_hosted_database(url):
     with pytest.raises(SystemExit, match="refusing to reset"):
         e2e_backend.check_local(url)
+
+
+@pytest.mark.parametrize("name", ["DATABASE_URL", "REDIS_URL"])
+def test_destructive_tools_require_an_explicit_test_target_for_remote_services(name, monkeypatch):
+    monkeypatch.delenv(f"TEST_{name}", raising=False)
+    remote = "postgresql://user@db.example.com/production"
+    with pytest.raises(SystemExit, match=f"TEST_{name}") as exc:
+        disposable_url(name, remote)
+    assert remote not in str(exc.value)
+    local = "postgresql://localhost/agent_town"
+    assert disposable_url(name, local) == local
+    monkeypatch.setenv(f"TEST_{name}", "postgresql://dev-db.example.com/disposable")
+    assert disposable_url(name, remote).endswith("/disposable")
 
 
 def test_e2e_settings_are_valid():

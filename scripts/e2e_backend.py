@@ -13,8 +13,8 @@ cannot delete the live demo's data.
 
 import asyncio
 import os
-import sys
-from urllib.parse import urlparse
+
+from app.scratch import check_local, disposable_url
 
 # The settings are read when app.config is imported, so main() sets these before importing the
 # app. Always use the local mock profile, even in a shell configured for a real provider.
@@ -39,14 +39,6 @@ E2E_ENV = {
 }
 
 TABLES = "TRUNCATE goals, tasks, jobs, job_outputs, outbox, events CASCADE"
-LOCAL = {"localhost", "127.0.0.1", "::1"}
-
-
-def check_local(url: str) -> None:
-    """Exit unless the URL points at this machine."""
-    host = urlparse(url).hostname
-    if host not in LOCAL:
-        sys.exit(f"e2e_backend: refusing to reset {host!r}; it only wipes a localhost database")
 
 
 async def reset() -> None:
@@ -55,6 +47,8 @@ async def reset() -> None:
     from app.config import settings
     from app.db import create_pool
 
+    settings.database_url = disposable_url("DATABASE_URL", settings.database_url)
+    settings.redis_url = disposable_url("REDIS_URL", settings.redis_url)
     check_local(settings.database_url)
     check_local(settings.redis_url)
     pool = await create_pool()
