@@ -10,6 +10,7 @@ from test_planner import RICH, VALID, FakeClient
 
 from app.budget import DailyCap
 from app.dispatcher import STREAM, publish_pending
+from app.hub import build_snapshot
 from app.planner import GeminiPlanner
 from app.providers.gemini_llm import RoutingProvider
 from app.retry import DLQ_STREAM
@@ -115,6 +116,10 @@ async def test_gemma_roles_and_groups_reach_the_task_events(client, pool, redis)
     created = {p["key"]: p for p in (json.loads(r["payload"]) for r in rows)}
     assert created["t1"]["role"] == "Researcher" and created["t1"]["group"] == "Research"
     assert created["t8"]["role"] == "Reviewer" and created["t8"]["needs_approval"]
+    restored = (await build_snapshot(pool, redis))["tasks"]
+    assert [(t["key"], t["role"], t["group"]) for t in restored] == [
+        (t["key"], t.get("role"), t.get("group")) for t in created.values()
+    ]
     # Both root tasks start at once: the plan is parallel, not a chain.
     assert sum(t["status"] == "queued" for t in goal["tasks"]) == 2
 

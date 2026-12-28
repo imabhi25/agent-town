@@ -215,10 +215,20 @@ async def build_snapshot(
 async def _read_snapshot(
     conn: asyncpg.Connection, redis: Redis, worker_ids: list[str], last_id: str
 ) -> dict:
+    # Keep approval gates reachable after a busy spell. Both windows are bounded,
+    # and a recent goal waiting for approval belongs in the response just once.
     goal_rows = await conn.fetch(
         """
+        WITH selected AS (
+            (SELECT id FROM goals ORDER BY created_at DESC, id LIMIT $1)
+            UNION
+            (SELECT g.id FROM goals g WHERE EXISTS (
+                SELECT 1 FROM tasks t
+                WHERE t.goal_id = g.id AND t.status = 'awaiting_approval'
+             ) ORDER BY g.created_at DESC, g.id LIMIT $1)
+        )
         SELECT id, prompt, status, plan_source, error, created_at, planned_at
-        FROM goals ORDER BY created_at DESC, id LIMIT $1
+        FROM goals JOIN selected USING (id) ORDER BY created_at DESC, id
         """,
         SNAPSHOT_GOALS,
     )
@@ -227,7 +237,8 @@ async def _read_snapshot(
         """
         SELECT t.id, t.goal_id, t.key, t.name, t.description, t.depends_on, t.needs_approval,
                t.status, j.id AS job_id, j.status AS job_status, j.locked_by AS worker,
-               j.attempts, planned.task->>'role' AS role, planned.task->>'group' AS task_group
+               j.attempts, j.completed_at,
+               planned.task->>'role' AS role, planned.task->>'group' AS task_group
         FROM tasks t
         LEFT JOIN jobs j ON j.idempotency_key = 'task:' || t.id::text
         LEFT JOIN jobs p ON p.idempotency_key = 'planner:' || t.goal_id::text
@@ -279,6 +290,7 @@ async def _read_snapshot(
                     "job_status",
                     "worker",
                     "attempts",
+                    "completed_at",
                     "role",
                 ),
                 "group": t["task_group"],

@@ -11,7 +11,7 @@ from helpers import _wait_for
 
 from app.event_publisher import EVENTS_STREAM, publish_events
 from app.events import add_event
-from app.hub import EventHub, build_snapshot
+from app.hub import SNAPSHOT_GOALS, EventHub, build_snapshot
 
 
 async def _add(pool, n: int, start: int = 0, type_: str = "test.event") -> None:
@@ -138,6 +138,29 @@ async def test_snapshot_returns_only_the_last_100_events_oldest_first(pool, redi
     snap = await build_snapshot(pool, redis)
     assert len(snap["events"]) == 100
     assert [e["payload"]["n"] for e in snap["events"]] == list(range(30, 130))
+
+
+async def test_snapshot_keeps_pending_approvals_when_newer_goals_displace_the_graph(pool, redis):
+    older = await pool.fetchval(
+        "INSERT INTO goals (prompt, status) VALUES ('Needs approval', 'running') RETURNING id"
+    )
+    await pool.execute(
+        "INSERT INTO tasks (goal_id, name, needs_approval, status) "
+        "VALUES ($1, 'Publish', true, 'awaiting_approval')",
+        older,
+    )
+    await pool.execute(
+        "INSERT INTO goals (prompt, status) SELECT 'Newer', 'succeeded' "
+        "FROM generate_series(1, $1::int)",
+        SNAPSHOT_GOALS + 5,
+    )
+    snap = await build_snapshot(pool, redis)
+    assert len(snap["goals"]) == SNAPSHOT_GOALS + 1
+    assert snap["goals"][0]["prompt"] == "Newer"
+    assert snap["goals"][-1]["id"] == str(older)
+    assert snap["tasks"][0]["status"] == "awaiting_approval"
+    await pool.execute("UPDATE tasks SET status = 'rejected' WHERE goal_id = $1", older)
+    assert len((await build_snapshot(pool, redis))["goals"]) == SNAPSHOT_GOALS
 
 
 async def test_snapshot_marks_unpublished_and_in_transit_events_already_counted(api, pool, redis):

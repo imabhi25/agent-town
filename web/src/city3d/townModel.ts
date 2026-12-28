@@ -98,7 +98,7 @@ function taskView(id: string, data: Record<string, unknown>): TaskView {
   return {
     id, key: str(data.key), name: str(data.name), role: str(data.role), group: str(data.group),
     stage: 1, zone: 1, slot: 0, needsApproval: data.needs_approval === true,
-    jobId, worker: status === "running" ? str(data.worker) || null : null,
+    jobId, worker: status === "running" || status === "succeeded" ? str(data.worker) || null : null,
     status: status === "failed" || stoppedReason ? "dead"
       : status === "queued" || status === "running" || status === "retrying" ||
         status === "succeeded" || status === "awaiting_approval" ? status : "planned",
@@ -163,7 +163,12 @@ export function deriveTown(
   // The last 100 events can consist entirely of unrelated jobs. The snapshot still
   // contains the selected graph and the task-to-job links needed by future events.
   for (const t of snapshot?.tasks ?? []) {
-    if (t.goal_id === goalId) addTask(str(t.id), t);
+    if (t.goal_id !== goalId) continue;
+    addTask(str(t.id), t);
+    if (goalStatus === "succeeded" && t.completed_at) {
+      const completed = Date.parse(str(t.completed_at));
+      if (Number.isFinite(completed)) finished = Math.max(finished ?? completed, completed);
+    }
   }
   for (const w of snapshot?.workers ?? []) setWorker(w.id, w.job_id);
 

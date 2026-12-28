@@ -36,6 +36,20 @@ describe("stagesOf", () => {
 });
 
 describe("deriveTown", () => {
+  it("keeps the elapsed time and completing worker on reload without showing a busy worker", () => {
+    const snapshot = {
+      ...trace("happy-path").snapshot,
+      goals: [{ id: "g1", status: "succeeded", planned_at: "2026-01-01T00:00:00Z" }],
+      tasks: [{ id: "a", ...G, name: "Research", status: "succeeded", worker: "w",
+        job_id: "j", completed_at: "2026-01-01T00:00:09Z" }],
+      workers: [{ id: "w", job_id: null }],
+    };
+    const model = deriveTown({ snapshot, events: [] });
+    expect(model.tasks[0].worker).toBe("w");
+    expect(model.workers[0].jobId).toBeNull();
+    expect(model.finishedMs! - model.startedMs!).toBe(9000);
+  });
+
   it("rebuilds the plan and worker assignments after the creation events have expired", () => {
     const snapshot = {
       ...trace("happy-path").snapshot,
