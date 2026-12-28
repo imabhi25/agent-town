@@ -5,7 +5,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 // UI; the test reads the backend's own answers (GET /goals/{id}, GET /state) to check the outcome,
 // so a test passes only if the engine really did the work, not just if the map looked right.
 
-const API = "http://127.0.0.1:8000";
+const API = `http://127.0.0.1:${process.env.E2E_API_PORT ?? "8000"}`;
 
 interface Worker { id: string; job_id: string | null }
 interface State { workers: Worker[]; queue: Record<string, number> }

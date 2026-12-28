@@ -44,3 +44,23 @@ def test_e2e_settings_are_valid():
     assert s.planner == "gemini" and s.gemini_api_key == ""
     assert s.embedded_workers
     assert s.heartbeat_ttl < s.lease_seconds
+
+
+def test_launcher_cannot_inherit_a_live_provider_or_worker_profile(monkeypatch):
+    import os
+
+    import uvicorn
+
+    for key in e2e_backend.E2E_ENV:
+        monkeypatch.setenv(key, "inherited")
+    monkeypatch.setenv("E2E_API_PORT", "58382")
+
+    async def check_profile():
+        assert os.environ["GEMINI_API_KEY"] == ""
+        assert not Settings().live_demo and Settings().planner == "gemini"
+
+    calls = []
+    monkeypatch.setattr(e2e_backend, "reset", check_profile)
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: calls.append(kwargs))
+    e2e_backend.main()
+    assert calls[0]["port"] == 58382
