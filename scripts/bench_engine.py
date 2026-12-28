@@ -45,7 +45,7 @@ from app.chaos import submit_jobs
 from app.config import settings
 from app.db import create_pool
 from app.recovery import heartbeat_key
-from app.scratch import disposable_url
+from app.scratch import disposable_url, has_engine_data
 
 LATENCY = (0.05, 0.2)  # mock provider seconds per call, as in bench/
 MEAN_LATENCY = sum(LATENCY) / 2
@@ -217,8 +217,8 @@ async def main(args: argparse.Namespace) -> int:
     pool = await create_pool(min_size=1, max_size=5, url=url)
     run = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     try:
-        if await pool.fetchval("SELECT count(*) FROM jobs") and not args.reset:
-            print("The jobs table is not empty. Re-run with --reset to wipe it first.")
+        if not args.reset and await has_engine_data(pool):
+            print("Existing engine data found. Use --reset only on a disposable database.")
             return 2
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)

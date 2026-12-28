@@ -21,7 +21,7 @@ from app.config import settings
 from app.db import create_pool
 from app.dispatcher import STREAM
 from app.retry import DELAYED_KEY, DLQ_STREAM
-from app.scratch import disposable_url
+from app.scratch import disposable_url, has_engine_data
 
 TABLES = "TRUNCATE goals, tasks, jobs, job_outputs, outbox, events CASCADE"
 
@@ -58,8 +58,8 @@ async def main(args: argparse.Namespace) -> bool:
     pool = await create_pool(min_size=1, max_size=10, url=url)
     redis = from_url(redis_url, decode_responses=True)
     try:
-        if await pool.fetchval("SELECT count(*) FROM jobs") and not args.reset:
-            print("The jobs table is not empty. Re-run with --reset to wipe it first.")
+        if not args.reset and await has_engine_data(pool, redis):
+            print("Existing engine data found. Use --reset only on disposable services.")
             return False
         if args.reset:
             await pool.execute(TABLES)

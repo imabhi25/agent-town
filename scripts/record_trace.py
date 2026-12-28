@@ -38,13 +38,9 @@ from app.loadgen import submit_mock_jobs
 from app.providers.mock_llm import MockLLM
 from app.recovery import RecoveryConfig
 from app.retry import DELAYED_KEY, DLQ_STREAM, RetryPolicy
-from app.scratch import disposable_url
+from app.scratch import disposable_url, has_engine_data
 from app.trace import Trace, check_trace
 from app.worker import WorkerPool
-
-# The recorder submits free-text goals, so it runs the planner that accepts them (the mock planner:
-# no key, no API spend). The public default is PLANNER=fixed.
-settings.planner = "gemini"
 
 OUT = Path(__file__).resolve().parent.parent / "web" / "public" / "traces"
 TABLES = "TRUNCATE goals, tasks, jobs, job_outputs, outbox, events RESTART IDENTITY CASCADE"
@@ -281,13 +277,16 @@ async def record_once(pool, redis, preset: str, seed: int) -> Trace:
 
 
 async def main(args: argparse.Namespace) -> bool:
+    if args.takes < 1 or set(args.presets).difference(PRESETS):
+        print("Choose a valid preset and at least one take.")
+        return False
     url = disposable_url("DATABASE_URL", settings.database_url)
     redis_url = disposable_url("REDIS_URL", settings.redis_url)
     pool = await create_pool(min_size=1, max_size=10, url=url)
     redis = from_url(redis_url, decode_responses=True)
     try:
-        if await pool.fetchval("SELECT count(*) FROM jobs") and not args.reset:
-            print("The jobs table is not empty. Re-run with --reset to wipe it first.")
+        if not args.reset and await has_engine_data(pool, redis):
+            print("Existing engine data found. Use --reset only on disposable services.")
             return False
         OUT.mkdir(parents=True, exist_ok=True)
         wanted = args.presets or list(PRESETS)
@@ -311,14 +310,19 @@ async def main(args: argparse.Namespace) -> bool:
             {"preset": p, "name": PRESETS[p][0], "description": PRESETS[p][1]} for p in PRESETS
         ]
         (OUT / "index.json").write_text(json.dumps(index, indent=1) + "\n")
+        # Only clean up a run we actually started. A refused run must never truncate.
+        await pool.execute(TABLES)
         return ok
     finally:
-        await pool.execute(TABLES)
         await redis.aclose()
         await pool.close()
 
 
 if __name__ == "__main__":
+    # Accept free text with the mock planner. A recorder never needs a provider key.
+    settings.planner = "gemini"
+    settings.gemini_api_key = ""
+    settings.live_demo = False
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("presets", nargs="*", help=f"any of: {', '.join(PRESETS)} (default: all)")
     parser.add_argument("--reset", action="store_true", help="wipe the tables first")

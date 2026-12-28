@@ -3,6 +3,7 @@ what each preset promises. They are recorded from the real engine by scripts/rec
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +11,32 @@ from app.trace import Trace, check_trace
 
 TRACES = Path(__file__).resolve().parent.parent / "web" / "public" / "traces"
 FILES = sorted(p for p in TRACES.glob("*.json") if p.name != "index.json")
+
+
+@pytest.mark.parametrize("existing", ["job", "goal", "event", "stream"])
+async def test_refusing_to_record_without_reset_preserves_existing_data(
+    pool, redis, tmp_path, monkeypatch, existing
+):
+    monkeypatch.syspath_prepend(str(TRACES.parents[2] / "scripts"))
+    import record_trace
+
+    monkeypatch.setattr(record_trace, "OUT", tmp_path)
+    if existing == "job":
+        await pool.execute("INSERT INTO jobs(type) VALUES ('llm.mock')")
+    elif existing == "goal":
+        await pool.execute("INSERT INTO goals(prompt) VALUES ('keep me')")
+    elif existing == "event":
+        await pool.execute("INSERT INTO events(type) VALUES ('test.event')")
+    else:
+        await redis.xadd(record_trace.STREAM, {"data": "keep me"})
+    args = SimpleNamespace(reset=False, presets=[], takes=1)
+    assert not await record_trace.main(args)
+    rows = await pool.fetchval(
+        "SELECT (SELECT count(*) FROM jobs) + (SELECT count(*) FROM goals) "
+        "+ (SELECT count(*) FROM events)"
+    )
+    assert rows + await redis.xlen(record_trace.STREAM) == 1
+    assert not list(tmp_path.iterdir())
 
 
 def test_four_presets_are_committed_and_indexed():

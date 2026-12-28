@@ -46,7 +46,7 @@ from app.chaos import pending_messages, submit_jobs
 from app.checker import KINDS, check
 from app.config import settings
 from app.db import create_pool
-from app.scratch import disposable_url
+from app.scratch import disposable_url, has_engine_data
 
 TABLES = "TRUNCATE goals, tasks, jobs, job_outputs, outbox, events CASCADE"
 ROOT = Path(__file__).resolve().parent.parent
@@ -348,8 +348,8 @@ async def main(args: argparse.Namespace) -> int:
     url = disposable_url("DATABASE_URL", settings.database_url)
     pool = await create_pool(min_size=1, max_size=5, url=url)
     try:
-        if await pool.fetchval("SELECT count(*) FROM jobs") and not args.reset:
-            print("The jobs table is not empty. Re-run with --reset to wipe it first.")
+        if not args.reset and await has_engine_data(pool):
+            print("Existing engine data found. Use --reset only on a disposable database.")
             return 2
         campaign = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         base_seed = args.seed if args.seed is not None else random.randrange(1 << 30)
