@@ -38,7 +38,14 @@ class RoutingProvider:
                 )
             except errors.APIError as e:
                 raise ProviderError(int(e.code or 500), f"gemini: {e.message}") from e
-            return {"text": response.text or "", "source": "gemini"}
+            except Exception as e:
+                # Keep SDK transport failures inside the job's normal retry budget. Let
+                # CancelledError through so a killed worker cannot acknowledge this job.
+                raise ProviderError(503, f"Gemini call failed ({type(e).__name__})") from e
+            text = response.text or ""
+            if not text.strip() or "\x00" in text:
+                raise ProviderError(502, "Gemini returned no usable text")
+            return {"text": text, "source": "gemini"}
         return await self.mock.complete(
             prompt, mode=mode, latency=latency, on_progress=on_progress, fence=fence
         )

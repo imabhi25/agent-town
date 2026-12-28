@@ -62,6 +62,7 @@ class CommandBudget:
         self.redis, self.limit, self.guard_ratio, self.month = redis, limit, guard_ratio, month
         self.used = 0
         self._flushed = 0
+        self._last_key = self.key()
 
     @property
     def live_available(self) -> bool:
@@ -73,15 +74,16 @@ class CommandBudget:
     async def flush(self) -> int:
         """Add the commands counted since the last flush to the monthly total; returns the total."""
         count = self.redis.command_count
-        delta, self._flushed = count - self._flushed, count
+        delta = count - self._flushed
         key = self.key()
         if delta:
             total = await self.redis.incrby(key, delta)
+            self._flushed = count  # a failed increment must not discard the unreported commands
             if total == delta:
                 await self.redis.expire(key, 40 * 24 * 3600)
         else:
             total = int(await self.redis.get(key) or 0)
-        self.used = total
+        self.used, self._last_key = total, key
         return total
 
     async def run(self, stop: asyncio.Event, interval: float = 60.0, min_delta: int = 20) -> None:
@@ -89,7 +91,10 @@ class CommandBudget:
         command, so flushing an idle (sleeping) system would keep it from ever being quiet."""
         while not stop.is_set():
             try:
-                if self.redis.command_count - self._flushed >= min_delta:
+                # Once closed the guard can be completely idle. Refresh at the UTC month
+                # boundary even then, otherwise it never opens again without a restart.
+                pending = self.redis.command_count - self._flushed
+                if self.key() != self._last_key or pending >= min_delta:
                     await self.flush()
             except Exception:
                 log.exception("command budget flush failed; retrying")

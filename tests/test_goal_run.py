@@ -181,6 +181,22 @@ async def test_unknown_task_is_404(client):
     assert (await client.post(f"/tasks/{missing}/reject")).status_code == 404
 
 
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+async def test_late_decision_wakes_the_idle_dispatcher_and_publisher(
+    client, pool, redis, system, decision
+):
+    from app.main import app
+    from app.sleep import SleepGate
+
+    goal_id = await _submit(client)
+    task_id = await _approve_when_waiting(client, pool, goal_id)
+    app.state.gate = gate = SleepGate(enabled=True, idle_seconds=0)
+    assert gate.maybe_sleep()
+    assert (await client.post(f"/tasks/{task_id}/{decision}")).status_code == 200
+    assert not gate.sleeping
+    await _until_goal(pool, goal_id, "succeeded" if decision == "approve" else "failed")
+
+
 async def test_dead_task_job_fails_the_goal(client, pool, redis):
     goal_id = await _submit(client)
     from app.dispatcher import publish_pending

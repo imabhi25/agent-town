@@ -554,6 +554,8 @@ async def run_delayed_mover(
     while not stop.is_set():
         if gate is not None:
             await gate.wait_awake(stop)
+            if stop.is_set():
+                break
         try:
             if await move_due_jobs(pool, redis) and gate is not None:
                 gate.nudge()  # wake idle workers for the retries that just came due
@@ -630,10 +632,11 @@ async def worker_loop(
             elif extras.idle_backoff_max > 0:
                 # Idle back-off: the emptier the queue has been, the longer between reads (up to
                 # the max). A new goal cuts the sleep short through the gate.
-                empty_reads += 1
+                empty_reads = min(empty_reads + 1, 30)
                 pause = min(extras.idle_backoff_max, 0.5 * 2**empty_reads)
                 if gate is not None:
-                    await gate.idle_sleep(pause)
+                    if not stop.is_set():
+                        await gate.idle_sleep(pause)
                 else:
                     await asyncio.sleep(pause)
             for _stream, entries in resp or []:
@@ -765,6 +768,8 @@ class WorkerPool:
     async def stop(self) -> None:
         """Graceful shutdown: workers finish their current message, then exit."""
         self._stop.set()
+        if self.gate is not None:
+            self.gate.nudge()  # interrupt the live profile's long idle backoff
         pending = (
             list(self.tasks.values())
             + list(self.heartbeats.values())

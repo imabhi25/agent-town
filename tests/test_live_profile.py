@@ -12,7 +12,7 @@ from app.goals import store_plan
 from app.hub import EventHub
 from app.planner import MockPlanner
 from app.reconcile import reconcile
-from app.sleep import SleepGate
+from app.sleep import SleepGate, run_sleeper
 from app.worker import GROUP, WorkerPool, run_delayed_mover
 
 # --- sleep gate ----------------------------------------------------------------------------------
@@ -42,6 +42,30 @@ async def test_disabled_gate_never_sleeps_and_wait_awake_returns_on_stop():
     await asyncio.sleep(0.02)
     stop.set()
     await asyncio.wait_for(waiter, 1)  # shutdown is not blocked by sleep
+
+
+async def test_sleeper_drains_work_and_final_events_before_going_quiet(client, pool, redis):
+    gate = SleepGate(enabled=True, idle_seconds=0)
+    job_id = await _make_job(client, "still-working")
+    stop = asyncio.Event()
+    sleeper = asyncio.create_task(run_sleeper(gate, stop, check_every=0.01, pool=pool))
+    try:
+        await publish_pending(pool, redis)
+        for status in ("queued", "running", "retrying"):
+            await pool.execute("UPDATE jobs SET status=$1 WHERE id=$2", status, job_id)
+            await asyncio.sleep(0.05)
+            assert not gate.sleeping
+        await pool.execute("INSERT INTO events (type) VALUES ('job.succeeded')")
+        await pool.execute("UPDATE jobs SET status='succeeded'")
+        await asyncio.sleep(0.05)
+        assert not gate.sleeping
+        await publish_events(pool, redis)
+        async with asyncio.timeout(2):
+            while not gate.sleeping:
+                await asyncio.sleep(0.01)
+    finally:
+        stop.set()
+        await sleeper
 
 
 async def test_sleeping_workers_do_not_process_until_a_goal_wakes_them(client, pool, redis):

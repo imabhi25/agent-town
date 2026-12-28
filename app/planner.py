@@ -68,6 +68,8 @@ class PlanModel(BaseModel):
         ids = [t.id for t in tasks]
         if any(not t.id.strip() or not t.name.strip() for t in tasks):
             raise ValueError("task id and name must not be empty")
+        if any("\x00" in field for t in tasks for field in (t.id, t.name, t.description)):
+            raise ValueError("task text cannot contain null characters")
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate task ids")
         known = set(ids)
@@ -109,7 +111,7 @@ class LivePlanSchema(PlanModel):
 @dataclass
 class PlanResult:
     plan: PlanModel
-    source: str  # "gemini" | "mock" | "fallback"
+    source: str  # "fixed" | "gemini" | "mock" | "fallback"
 
 
 class CapExceeded(Exception):
@@ -396,12 +398,11 @@ async def make_plan(
     *,
     timeout: float | None = None,
 ) -> PlanResult:
-    """Pick the planner. "fixed": a preset template, never an LLM (a job without a valid preset,
-    for example one queued before the switch, gets the deterministic mock plan). "gemini": Gemini
-    when available and under the daily cap, otherwise the mock."""
+    """Presets always use their built-in graph, including the guided crash demo on a Gemini
+    deployment. Free text uses Gemini when available and under the cap, otherwise the mock."""
+    if preset in PRESETS:
+        return PlanResult(fixed_plan(preset), "fixed")
     if mode == "fixed":
-        if preset in PRESETS:
-            return PlanResult(fixed_plan(preset), "fixed")
         return await MockPlanner().plan(prompt)
     if gemini is not None:
         try:

@@ -129,6 +129,39 @@ async def test_command_budget_guard_turns_live_off(guarded, counting_redis):
     assert r.status_code == 503 and "unavailable" in r.json()["detail"]
     health = (await client.get("/healthz")).json()
     assert health["status"] == "ok" and health["live"] is False  # backend up, live mode closed
+    assert (await client.post("/chaos/flood", json={"count": 1})).status_code == 503
+
+
+async def test_idle_budget_reopens_in_a_new_month(counting_redis):
+    month = ["2026-01"]
+    budget = CommandBudget(counting_redis, limit=100, guard_ratio=0.9, month=lambda: month[0])
+    await counting_redis.set(budget.key(), 98)
+    await budget.flush()
+    assert not budget.live_available
+    month[0] = "2026-02"
+    stop = asyncio.Event()
+    task = asyncio.create_task(budget.run(stop, interval=0.01))
+    try:
+        async with asyncio.timeout(2):
+            while not budget.live_available:
+                await asyncio.sleep(0.01)
+    finally:
+        stop.set()
+        await task
+
+
+async def test_failed_increment_does_not_forget_unreported_commands(counting_redis, monkeypatch):
+    budget = CommandBudget(counting_redis, limit=1000, guard_ratio=0.9)
+    await counting_redis.ping()
+
+    async def fail(*args):
+        raise ConnectionError()
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(counting_redis, "incrby", fail)
+        with pytest.raises(ConnectionError):
+            await budget.flush()
+    assert await budget.flush() >= 1
 
 
 async def test_command_counter_accumulates_into_the_monthly_key(counting_redis):

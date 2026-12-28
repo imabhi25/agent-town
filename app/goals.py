@@ -140,8 +140,8 @@ async def enqueue_task(conn: asyncpg.Connection, goal_id: UUID, task_id: UUID) -
         "task_id": str(task_id),
         "prompt": build_task_prompt(goal["prompt"], task, deps),
     }
-    # Don't send a fallback plan's tasks straight back to the unavailable model.
-    if goal["plan_source"] in ("mock", "fallback"):
+    # Presets and fallback plans are wholly offline, even on a Gemini deployment.
+    if goal["plan_source"] in ("fixed", "mock", "fallback"):
         payload["demo_plan"] = True
     job_id = await conn.fetchval(
         """

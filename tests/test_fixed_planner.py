@@ -55,6 +55,30 @@ async def test_fixed_mode_never_calls_gemini():
     assert client.calls == []
 
 
+async def test_guided_preset_is_offline_even_with_gemini_enabled(client, pool, redis):
+    from app.providers.gemini_llm import RoutingProvider
+
+    fake = FakeClient(VALID)
+    cap = DailyCap(redis, 5)
+    planner = GeminiPlanner(fake, "m", cap)
+    provider = RoutingProvider(CountingMock(), fake, "m", cap)
+    response = await client.post("/goals", json={"preset": "chaos-recovery"})
+    assert response.status_code == 201
+    workers = WorkerPool(pool, redis, provider, planner=planner, size=1, block_ms=50)
+    await workers.start()
+    try:
+        assert await publish_pending(pool, redis) == 1
+        await _wait_for(lambda: pool.fetchval("SELECT plan_source = 'fixed' FROM goals"))
+        assert await publish_pending(pool, redis) == 1
+        await _wait_for(
+            lambda: pool.fetchval("SELECT status = 'succeeded' FROM tasks WHERE key='t1'")
+        )
+        assert await pool.fetchval("SELECT count(*) FROM tasks") == 5
+        assert fake.calls == []
+    finally:
+        await workers.stop()
+
+
 async def test_fixed_mode_without_a_preset_uses_the_deterministic_mock_plan():
     result = await make_plan("queued before the switch", None, "fixed", None)
     assert result.source == "mock"
@@ -75,6 +99,9 @@ async def test_config_reports_the_planner_and_the_presets(client, fixed):
     assert body["planner"] == "fixed"
     assert [p["preset"] for p in body["presets"]] == list(PRESET_IDS)
     assert "key" not in json.dumps(body).lower()
+    assert body["lease_seconds"] == settings.lease_seconds
+    assert body["flood_max"] == settings.flood_max
+    assert body["embedded_workers"] == settings.embedded_workers
 
 
 async def test_config_reports_gemini_mode(client):
@@ -124,6 +151,8 @@ async def test_gemini_mode_still_takes_free_text(client):
 
 async def test_gemini_mode_needs_a_prompt_or_a_preset(client):
     assert (await client.post("/goals", json={})).status_code == 400
+    for prompt in ("   ", "bad\x00prompt"):
+        assert (await client.post("/goals", json={"prompt": prompt})).status_code == 400
 
 
 def test_preset_list_has_ids_and_names():

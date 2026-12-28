@@ -44,10 +44,16 @@ async def lifespan(app: FastAPI):
     redis, pool = app.state.redis, app.state.pool
 
     budget = CommandBudget(redis, settings.redis_monthly_limit, settings.redis_budget_guard_ratio)
-    await budget.flush()
+    if settings.live_demo:
+        await budget.flush()
     gate = SleepGate(enabled=settings.live_demo, idle_seconds=settings.idle_sleep_seconds)
     app.state.gate = gate
-    app.state.guard = GoalGuard(redis, budget, gate)
+    app.state.guard = GoalGuard(
+        redis,
+        budget if settings.live_demo else None,
+        gate,
+        daily_cap=settings.live_goals_daily_cap if settings.live_demo else 0,
+    )
     # Redis may have lost data while we were down: put back what Postgres still knows is pending.
     await reconcile(pool, redis)
 
@@ -56,9 +62,14 @@ async def lifespan(app: FastAPI):
     background = [
         asyncio.create_task(run_dispatcher(pool, redis, stop, poll, gate)),
         asyncio.create_task(run_event_publisher(pool, redis, stop, poll / 4, gate)),
-        asyncio.create_task(budget.run(stop)),
-        asyncio.create_task(run_sleeper(gate, stop)),
     ]
+    if settings.live_demo:
+        background.extend(
+            [
+                asyncio.create_task(budget.run(stop)),
+                asyncio.create_task(run_sleeper(gate, stop, pool=pool)),
+            ]
+        )
     if settings.load_generator and not settings.live_demo:
         background.append(
             asyncio.create_task(run_load_generator(pool, stop, settings.load_interval))
@@ -173,7 +184,13 @@ async def ws_endpoint(websocket: WebSocket):
 @app.get("/config")
 async def public_config():
     """What the page needs to know to decide which controls to show. Nothing secret."""
-    return {"planner": settings.planner, "presets": preset_list()}
+    return {
+        "planner": settings.planner,
+        "presets": preset_list(),
+        "lease_seconds": settings.lease_seconds,
+        "flood_max": settings.flood_max,
+        "embedded_workers": settings.embedded_workers,
+    }
 
 
 def _planner_input(body: GoalIn) -> tuple[str, str | None]:
@@ -187,9 +204,11 @@ def _planner_input(body: GoalIn) -> tuple[str, str | None]:
             status_code=400,
             detail=_bad_input("Free-text goals are switched off in this demo (fixed planner)."),
         )
-    if body.prompt is None:
+    if not body.prompt or not body.prompt.strip():
         raise HTTPException(status_code=400, detail=_bad_input("Send a prompt."))
-    return body.prompt, None
+    if "\x00" in body.prompt:
+        raise HTTPException(status_code=400, detail=_bad_input("Invalid prompt."))
+    return body.prompt.strip(), None
 
 
 def _bad_input(message: str) -> str:
@@ -248,6 +267,11 @@ async def _decide(request: Request, task_id: UUID, action, result: str):
         raise HTTPException(status_code=404, detail="task not found") from None
     except goals.NotAwaitingApproval as e:
         raise HTTPException(status_code=409, detail=f"task is {e}, not awaiting approval") from None
+    # An approval can arrive hours after the live demo went to sleep. Wake the dispatcher
+    # and publisher after commit for both outcomes, without spending another goal token.
+    gate = getattr(request.app.state, "gate", None)
+    if gate is not None:
+        gate.touch()
     return {"id": str(task_id), "status": result}
 
 
@@ -290,8 +314,20 @@ async def create_job(
 
     A repeated Idempotency-Key returns the original job instead of creating a duplicate.
     """
-    if not idempotency_key:
+    if not idempotency_key or not idempotency_key.strip():
         raise HTTPException(status_code=400, detail="Idempotency-Key header required")
+    if body.type in {"planner", "task"} or idempotency_key.startswith(("planner:", "task:")):
+        raise HTTPException(status_code=400, detail="Reserved for goal jobs. Use POST /goals.")
+    if not isinstance(body.payload.get("prompt", ""), str):
+        raise HTTPException(status_code=400, detail="prompt must be text")
+    if "\x00" in body.type:
+        raise HTTPException(status_code=400, detail="Invalid job type")
+    guard = getattr(request.app.state, "guard", None)
+    if settings.live_demo and guard is not None:
+        denial = await guard.check_chaos(request)
+        if denial is not None:
+            status, message, headers = denial
+            raise HTTPException(status_code=status, detail=message, headers=headers)
 
     pool: asyncpg.Pool = request.app.state.pool
     try:
@@ -303,9 +339,10 @@ async def create_job(
                 await add_event(conn, "job.created", {"job_id": str(created["id"])})
     except MockFieldRejected as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
+    except (asyncpg.UntranslatableCharacterError, asyncpg.InvalidTextRepresentationError):
+        raise HTTPException(status_code=400, detail="Invalid JSON job data") from None
     if created is None:
         return {"id": str(existing["id"]), "status": existing["status"], "duplicate": True}
-    guard = getattr(request.app.state, "guard", None)
     if guard is not None:
         guard.touch()
     return {"id": str(created["id"]), "status": "queued", "duplicate": False}
