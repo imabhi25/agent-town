@@ -57,7 +57,7 @@ export function App() {
           {
             apiUrl: API_URL,
             openSocket: (url) => new WebSocket(url) as never,
-            fetchJson: (url) => getJson(url),
+            fetchJson: (url) => getJson(url, 15_000),
             ...timers,
           },
           s,
@@ -126,13 +126,13 @@ export function App() {
     : demoRunning || demo.step === "complete"
       ? { id: demo.goalId, prompt: "Chaos recovery — pause mid-job, XAUTOCLAIM, approve" }
       : ui.goal;
-  const model = useMemo(() => deriveTown(store, goal?.id), [store.events, goal?.id]);
+  const model = useMemo(() => deriveTown(store, goal?.id), [store.events, store.snapshot, goal?.id]);
   const snapshotGoal = store.snapshot?.goals.find((g) => g.id === model.goalId);
   const source = store.events.find((e) =>
     e.type === "goal.planned" && e.payload.goal_id === model.goalId
   )?.payload.source ?? snapshotGoal?.plan_source;
-  const failed = model.goalStatus === "failed" || snapshotGoal?.status === "failed";
-  const planning = !!goal && !failed && !model.tasks.length && !source;
+  const failed = model.goalStatus === "failed";
+  const planning = (!!goal || !!model.goalId) && !failed && !model.tasks.length && !source;
   const demoDisabled =
     demoRunning ||
     (ui.mode === "live" && store.status !== "open") ||
@@ -314,7 +314,7 @@ export function App() {
                   </span>
                   <p className="goal-text">
                     {ui.mode === "live"
-                      ? goal?.prompt ?? (config?.planner === "gemini"
+                      ? goal?.prompt ?? (typeof snapshotGoal?.prompt === "string" ? snapshotGoal.prompt : config?.planner === "gemini"
                           ? "Type any goal above or try an example chip"
                           : "Ready for a live preset or 1-click Chaos Demo")
                       : currentPreset?.name ?? "Chaos recovery"}

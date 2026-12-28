@@ -36,6 +36,47 @@ describe("stagesOf", () => {
 });
 
 describe("deriveTown", () => {
+  it("rebuilds the plan and worker assignments after the creation events have expired", () => {
+    const snapshot = {
+      ...trace("happy-path").snapshot,
+      goals: [{ id: "g1", status: "running" }],
+      tasks: [
+        { id: "a", ...G, name: "Research", status: "succeeded" },
+        { id: "b", ...G, name: "Draft", status: "queued", job_status: "running", job_id: "j1",
+          role: "Writer", group: "Content", worker: "w", depends_on: ["a"] },
+        { id: "c", ...G, name: "Publish", status: "awaiting_approval", needs_approval: true },
+      ],
+      workers: [{ id: "w", job_id: "j1" }],
+      last_event_id: "123-0",
+    };
+    const old = { ...ev("task.cancelled", { ...G, task_id: "b" }), stream_id: "99-0" };
+    const newer = { ...ev("job.progress", { job_id: "j1", worker: "w", percent: 75 }), stream_id: "123-1" };
+    const model = deriveTown({ snapshot, events: [old, newer] });
+    expect(model.goalStatus).toBe("running");
+    expect(model.tasks[0]).toMatchObject({ status: "succeeded", progress: 1 });
+    expect(model.tasks[1]).toMatchObject({
+      status: "running", role: "Writer", group: "Content", worker: "w", stage: 2, progress: 0.75,
+    });
+    expect(model.tasks[2].status).toBe("awaiting_approval");
+    expect(model.workers[0].taskId).toBe("b");
+    expect(deriveTown({ snapshot, events: [] }, null).tasks).toEqual([]);
+    expect(deriveTown({ snapshot, events: [] }, null).workers).toHaveLength(1);
+  });
+
+  it("reopens only the failed and cancelled tasks during a replay", () => {
+    const events = [...DIAMOND,
+      ev("task.succeeded", { ...G, task_id: "id-t1" }),
+      ev("task.queued", { ...G, task_id: "id-t2", job_id: "j" }),
+      ev("task.failed", { ...G, task_id: "id-t2" }),
+      ev("goal.failed", G),
+      ev("task.cancelled", { ...G, task_id: "id-t4" }),
+      ev("goal.resumed", { ...G, status: "running" }),
+      ev("job.replayed", { ...G, task_id: "id-t2", job_id: "j" }),
+    ];
+    const model = deriveTown(store(events));
+    expect(model.goalStatus).toBe("running");
+    expect(model.tasks.map((t) => t.status)).toEqual(["succeeded", "queued", "planned", "planned"]);
+  });
   it("is empty before any goal", () => {
     const m = deriveTown(store([ev("worker.started", { worker: "w1" })]));
     expect(m.goalStatus).toBe("none");

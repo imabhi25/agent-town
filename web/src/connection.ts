@@ -1,6 +1,7 @@
 // Glue between the network and the pure store. Everything that touches the outside world is
 // injected, so tests can drive it with a fake socket and a fake fetch.
 import { TownStore } from "./townStore";
+import { MAX_EVENTS } from "./store";
 import type { ServerMessage, Snapshot } from "./types";
 
 export interface SocketLike {
@@ -26,6 +27,7 @@ export class Connection {
   private retryTimer: unknown = null;
   private attempt = 0;
   private refreshing = false;
+  private sinceSnapshot = 0;
   private stopped = false;
 
   /** The store is shared with the replay engine: the map reads it, whoever fills it. */
@@ -58,6 +60,7 @@ export class Connection {
     // A reconnect needs no extra request: the server sends a snapshot first on every new
     // connection (app/main.py), and the store merges it. Only a gap on a live socket needs one.
     socket.onopen = () => {
+      if (this.socket !== socket) return;
       this.attempt = 0;
       this.store.setStatus("open");
     };
@@ -80,16 +83,22 @@ export class Connection {
   }
 
   private handle(msg: ServerMessage) {
-    if (this.store.dispatch(msg)) void this.refreshSnapshot();
+    // Keep a fresh graph before a flood pushes task creation out of the bounded log.
+    // Idle sockets make no requests.
+    this.sinceSnapshot = msg.type === "snapshot" ? 0 : this.sinceSnapshot + msg.events.length;
+    if (this.store.dispatch(msg) || this.sinceSnapshot >= MAX_EVENTS * 0.7) {
+      void this.refreshSnapshot();
+    }
   }
 
   /** GET /state. One request at a time: more gaps while one is in flight are covered by it. */
   async refreshSnapshot() {
     if (this.refreshing) return;
     this.refreshing = true;
+    const source = this.socket;
     try {
       const snap = (await this.deps.fetchJson(`${this.deps.apiUrl}/state`)) as Snapshot;
-      if (!this.stopped) this.handle(snap); // a late answer must not leak into another source
+      if (!this.stopped && this.socket === source) this.handle(snap);
     } catch {
       // Leave the gap; the next dropped batch or reconnect asks again.
     } finally {

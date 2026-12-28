@@ -17,10 +17,12 @@ const LABEL: Record<BuildingStatus, string> = {
 
 export function formatElapsed(ms: number): string {
   const s = Math.max(0, ms) / 1000;
-  return s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
+  const seconds = Math.round(s);
+  return s < 59.95 ? `${s.toFixed(1)}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 function taskStatusText(t: TaskView): string {
+  if (t.stoppedReason) return t.stoppedReason;
   if (t.status === "running" && t.recovering) return "recovering (XAUTOCLAIM)";
   if (t.status === "retrying") return `retrying (attempt ${t.attempt})`;
   return LABEL[t.status];

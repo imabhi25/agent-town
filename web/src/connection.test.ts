@@ -99,4 +99,21 @@ describe("Connection", () => {
     expect(sockets[0].closed).toBe(true);
     expect(timers).toHaveLength(0);
   });
+
+  it("ignores a late open from a stopped source", () => {
+    const { conn, sockets } = setup();
+    conn.start();
+    conn.stop();
+    conn.store.reset("replay");
+    sockets[0].onopen?.();
+    expect(conn.store.status).toBe("replay");
+  });
+
+  it("refreshes the graph before a long flood pushes it out of the log", () => {
+    const { conn, sockets, fetched } = setup();
+    conn.start();
+    const events = Array.from({ length: 400 }, (_, i) => ({ ...ev(1), id: i + 1 }));
+    sockets[0].send({ type: "events", events });
+    expect(fetched).toEqual(["http://api.test/state"]);
+  });
 });

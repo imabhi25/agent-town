@@ -167,5 +167,4 @@ async def flood(body: FloodIn, request: Request):
     latency = None if body.latency is None else min(body.latency, MAX_MOCK_LATENCY)
     pool: asyncpg.Pool = request.app.state.pool
     await submit_mock_jobs(pool, body.count, "flood", latency=latency)
-    await _event(request, "chaos.flood", {"count": body.count})
     return {"created": body.count}

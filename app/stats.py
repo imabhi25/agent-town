@@ -18,7 +18,7 @@ async def active_worker_ids(redis: Redis) -> list[str]:
 
 
 async def compute_stats(
-    pool: asyncpg.Pool,
+    pool: asyncpg.Pool | asyncpg.Connection,
     redis: Redis,
     latency_window: int = LATENCY_WINDOW,
     throughput_window: int = THROUGHPUT_WINDOW,

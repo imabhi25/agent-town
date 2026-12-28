@@ -121,6 +121,9 @@ async def test_snapshot_content(api, pool, redis):
         {"id": "worker-2", "job_id": snap["workers"][1]["job_id"]},
     ]
     assert snap["workers"][1]["job_id"] is not None
+    assert snap["tasks"][0]["job_id"] == snap["workers"][1]["job_id"]
+    assert snap["tasks"][0]["job_status"] == "running"
+    assert snap["tasks"][0]["worker"] == "worker-2"
     assert snap["queue"]["running"] == 1 and snap["queue"]["queued"] == 1  # planner + task jobs
     types = [e["type"] for e in snap["events"]]
     assert types[0] == "goal.created" and types.count("task.created") == 4
@@ -135,6 +138,18 @@ async def test_snapshot_returns_only_the_last_100_events_oldest_first(pool, redi
     snap = await build_snapshot(pool, redis)
     assert len(snap["events"]) == 100
     assert [e["payload"]["n"] for e in snap["events"]] == list(range(30, 130))
+
+
+async def test_snapshot_marks_unpublished_and_in_transit_events_already_counted(api, pool, redis):
+    for i in range(3):
+        await api.post("/jobs", json={"type": "llm.mock"}, headers={"Idempotency-Key": str(i)})
+    await publish_events(pool, redis, batch_size=2)
+    cursor = (await redis.xrange(EVENTS_STREAM))[0][0]
+    snapshot = await build_snapshot(pool, redis, up_to=cursor)
+    assert snapshot["queue"]["depth"] == 3
+    assert len(snapshot["events"]) == 1
+    await publish_events(pool, redis)
+    assert sorted(snapshot["reflected_event_ids"]) == (await _stream_ids(redis))[1:]
 
 
 # --- hub: batching, slow clients, disconnects --------------------------------------------------

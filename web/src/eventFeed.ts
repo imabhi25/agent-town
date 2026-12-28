@@ -73,6 +73,9 @@ export function formatEventFeed(events: TownEvent[], limit = MAX_FEED): EventFee
       case "goal.failed":
         item = { tag: "GOAL", tone: "red", text: str(p.reason) || "Goal failed" };
         break;
+      case "goal.resumed":
+        item = { tag: "GOAL", tone: "violet", text: "Goal resumed after replay" };
+        break;
       case "job.started": {
         const jid = str(p.job_id);
         item = { tag: "CLAIM", tone: "blue", text: `${formatWorkerName(worker, jobRole(jid))} claimed ${jobLabel(jid)}` };

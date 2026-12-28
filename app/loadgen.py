@@ -12,6 +12,7 @@ import uuid
 
 import asyncpg
 
+from app.events import add_event
 from app.jobs import create_job
 
 log = logging.getLogger("loadgen")
@@ -30,6 +31,11 @@ async def submit_mock_jobs(
             await create_job(
                 conn, "llm.mock", payload, f"{prefix}:{batch}:{i}", max_attempts, trusted=True
             )
+        # Publish the batch count in the same transaction as the jobs. The dispatcher
+        # must never start consuming a flood before the map knows it was queued.
+        if prefix in {"flood", "load"}:
+            event = "chaos.flood" if prefix == "flood" else "load.submitted"
+            await add_event(conn, event, {"count": count})
     return count
 
 
