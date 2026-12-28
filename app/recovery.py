@@ -70,14 +70,21 @@ class RecoveryConfig:
 
 
 async def claim_stale(
-    redis: Redis, stream: str, group: str, consumer: str, lease: float, count: int = 10
-) -> list[tuple[str, dict]]:
-    """XAUTOCLAIM messages idle longer than `lease` for `consumer`. Returns (id, fields) pairs.
+    redis: Redis,
+    stream: str,
+    group: str,
+    consumer: str,
+    lease: float,
+    count: int = 10,
+    *,
+    start_id: str = "0-0",
+) -> tuple[str, list[tuple[str, dict]]]:
+    """Return the next XAUTOCLAIM cursor and the messages idle longer than `lease`.
 
-    Claiming resets the message's idle time, so it will not be claimed again until another full
-    lease passes. Messages deleted from the stream are skipped by Redis.
+    Redis scans at most 10 * COUNT entries even if it returns no messages. A nonzero
+    cursor must be used on the next sweep or fresh entries can hide later orphans.
     """
     result = await redis.xautoclaim(
-        stream, group, consumer, min_idle_time=int(lease * 1000), start_id="0-0", count=count
+        stream, group, consumer, min_idle_time=int(lease * 1000), start_id=start_id, count=count
     )
-    return [(msg_id, fields) for msg_id, fields in result[1] if fields]
+    return result[0], [(msg_id, fields) for msg_id, fields in result[1] if fields]

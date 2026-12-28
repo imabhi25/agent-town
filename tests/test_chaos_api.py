@@ -99,6 +99,7 @@ async def test_guided_kill_verifies_assignment_and_replaces_the_stopped_worker(c
     assert {w["id"] for w in snapshot["workers"]} == set(workers.tasks)
     assert snapshot["queue"]["running"] == 1
     assert snapshot["stats"]["active_workers"] == 3
+    assert (await client.get("/stats")).json()["active_workers"] == 3
 
 
 async def test_live_demo_preserves_one_recovery_worker_and_caps_the_pool(chaos, monkeypatch):
@@ -119,6 +120,7 @@ async def test_embedded_snapshot_shows_the_actual_failure_rate_and_sleeping_crew
     snapshot = (await client.get("/state")).json()
     assert snapshot["failure_rate"] == 0.65
     assert len(snapshot["workers"]) == 3
+    assert (await client.get("/stats")).json()["active_workers"] == 3
 
 
 async def test_chaos_needs_workers_inside_the_api(client):

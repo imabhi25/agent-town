@@ -595,6 +595,8 @@ async def worker_loop(
     extras = extras or WorkerExtras()
     gate = extras.gate
     last_recovery = 0.0
+    cursor = "0-0"
+    recreate_group = False
     empty_reads = 0
     while not stop.is_set():
         try:
@@ -602,6 +604,11 @@ async def worker_loop(
                 await gate.wait_awake(stop)  # asleep: no polling at all
                 if stop.is_set():
                     break
+            if recreate_group:
+                # Recreating the group is a network call too. Keep it inside the
+                # retry loop if Redis is still restarting after a data loss.
+                await ensure_group(redis)
+                recreate_group = False
             # Recovery step: every `interval`, take over messages that have been pending longer
             # than the lease (their worker died, or is still busy: _claim tells them apart).
             # The claimed messages go to THIS worker, which is alive by definition.
@@ -609,9 +616,10 @@ async def worker_loop(
                 last_recovery = time.monotonic()
                 # Did Redis lose its data since the last reconcile? (one GET; see reconcile.py)
                 await reconcile_if_needed(pool, redis)
-                for msg_id, fields in await claim_stale(
-                    redis, STREAM, GROUP, worker_id, recovery.lease
-                ):
+                cursor, messages = await claim_stale(
+                    redis, STREAM, GROUP, worker_id, recovery.lease, start_id=cursor
+                )
+                for msg_id, fields in messages:
                     await handle_message(
                         pool,
                         redis,
@@ -658,7 +666,8 @@ async def worker_loop(
             if "NOGROUP" in str(e):
                 # Redis lost the stream or group (flush, eviction): recreate it and carry on.
                 log.warning("%s: consumer group missing; recreating", worker_id)
-                await ensure_group(redis)
+                recreate_group = True
+                cursor = "0-0"
                 last_recovery = 0.0  # reconcile on the next pass instead of after an interval
             else:
                 log.exception("%s: redis error; continuing", worker_id)

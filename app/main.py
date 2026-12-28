@@ -150,15 +150,20 @@ async def healthz(request: Request):
 
 @app.get("/stats")
 async def get_stats(request: Request):
-    return await compute_stats(request.app.state.pool, request.app.state.redis)
+    state = request.app.state
+    return await compute_stats(state.pool, state.redis, worker_ids=_embedded_ids(state))
 
 
-async def _snapshot(state, up_to: str = "+") -> dict:
+def _embedded_ids(state) -> list[str] | None:
     # Embedded workers are known even while their heartbeat keys sleep or a crash's key
     # has not yet expired. Separate worker processes still use heartbeat discovery.
     workers = getattr(state, "workers", None)
-    ids = sorted(workers.tasks) if workers is not None else None
-    snapshot = await build_snapshot(state.pool, state.redis, up_to=up_to, worker_ids=ids)
+    return sorted(workers.tasks) if workers is not None else None
+
+
+async def _snapshot(state, up_to: str = "+") -> dict:
+    snapshot = await build_snapshot(state.pool, state.redis, up_to=up_to, worker_ids=_embedded_ids(state))
+    workers = getattr(state, "workers", None)
     if workers is not None:
         mock = getattr(workers.provider, "mock", workers.provider)
         snapshot["failure_rate"] = mock.failure_rate
