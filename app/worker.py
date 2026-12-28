@@ -211,7 +211,7 @@ async def _complete(
         updated = await conn.fetchval(
             """
             UPDATE jobs SET status = 'succeeded', completed_at = now(), updated_at = now()
-            WHERE id = $1 AND status NOT IN ('succeeded', 'dead') AND fence = $2
+            WHERE id = $1 AND status = 'running' AND fence = $2
             RETURNING id
             """,
             job_id,
@@ -243,7 +243,7 @@ async def _schedule_retry(
         updated = await conn.fetchval(
             """
             UPDATE jobs SET status = 'retrying', updated_at = now()
-            WHERE id = $1 AND status NOT IN ('succeeded', 'dead') AND fence = $2
+            WHERE id = $1 AND status = 'running' AND fence = $2
             RETURNING id
             """,
             job_id,
@@ -287,7 +287,7 @@ async def _bury(
         row = await conn.fetchrow(
             """
             UPDATE jobs SET status = 'dead', completed_at = now(), updated_at = now()
-            WHERE id = $1 AND status NOT IN ('succeeded', 'dead') AND fence = $2
+            WHERE id = $1 AND status = 'running' AND fence = $2
             RETURNING type, payload, task_id
             """,
             job_id,

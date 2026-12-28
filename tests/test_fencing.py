@@ -251,6 +251,8 @@ async def test_dlq_replay_does_not_reuse_an_old_fence(client, pool, redis):
     assert outcome == "claimed" and first["fence"] == 1
     assert await _bury(pool, redis, job_id, "worker-a", 1, 1, "bad request", "non_retryable")
     assert await replay_dlq(pool, redis, job_id)
+    # The fence has not advanced yet, but the old attempt is no longer running.
+    assert not await _complete(pool, job_id, "worker-a", {"text": "stale"}, first["fence"])
 
     outcome, again = await _claim(pool, redis, job_id, "worker-b", "token-b")
     assert (again["attempts"], again["fence"]) == (1, 2)

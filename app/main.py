@@ -244,7 +244,9 @@ async def replay_dead_job(job_id: UUID, request: Request):
             status, message, headers = denial
             raise HTTPException(status_code=status, detail=message, headers=headers)
     if not await replay_dlq(request.app.state.pool, request.app.state.redis, job_id):
-        raise HTTPException(status_code=409, detail="job is not dead, nothing to replay")
+        raise HTTPException(
+            status_code=409, detail="Job is no longer dead or its goal cannot be resumed."
+        )
     return {"id": str(job_id), "status": "queued"}
 
 
