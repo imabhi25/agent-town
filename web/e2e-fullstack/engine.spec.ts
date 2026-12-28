@@ -58,6 +58,7 @@ test("a typed goal is planned, runs on the workers, waits for approval, and fini
   const id = await planGoal(page, "Plan a weekend in Lisbon");
   // the planner job and the first tasks run: workers turn busy on the map
   await expect(summary(page)).toContainText(/[1-9] busy/);
+  await expect(page.locator(".goal-card")).toContainText("Gemini isn’t configured");
   await expect(page.getByRole("region", { name: "Approvals needed" })).toBeVisible({ timeout: 45_000 });
   // Another visitor submits while this tab waits for a human decision.
   const other = await request.post(`${API}/goals`, { data: { preset: "happy-path" } });
@@ -66,12 +67,14 @@ test("a typed goal is planned, runs on the workers, waits for approval, and fini
   await page.reload();
   await expect(page.getByTestId("mode")).toHaveText("Live stream");
   await expect(page.locator(".goal-card")).toContainText("Plan a weekend in Lisbon");
+  await expect(page.locator(".goal-card")).toContainText("Gemini isn’t configured");
   await expect(page.getByTestId("pipeline")).toContainText("needs approval");
   await page.getByTestId("pipeline").getByRole("button", { name: "Approve" }).click();
 
   await expectGoalSucceeded(request, id);
   await page.getByText("Task results", { exact: true }).click();
   await expect(page.locator(".task-results strong")).toHaveCount(4);
+  await expect(page.locator(".task-results .result-source")).toHaveText(["Demo", "Demo", "Demo", "Demo"]);
   await expect(page.locator(".task-results")).toContainText("[mock] result for");
   const otherCard = page.locator(".approvals .card").filter({ hasText: otherId.slice(0, 8) });
   await expect(otherCard).toBeVisible({ timeout: 45_000 });

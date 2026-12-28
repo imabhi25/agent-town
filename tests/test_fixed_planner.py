@@ -50,6 +50,7 @@ async def test_fixed_mode_never_calls_gemini():
     client = FakeClient(VALID)
     gemini = GeminiPlanner(client, "m", DailyCap(None, 5))  # a cap on None would blow up if used
     result = await make_plan("ignored free text", gemini, "fixed", "retries")
+    assert result.fallback_reason is None
     assert result.source == "fixed"
     assert [t.id for t in result.plan.tasks] == [t.id for t in PRESETS["retries"].tasks]
     assert client.calls == []
@@ -81,6 +82,7 @@ async def test_guided_preset_is_offline_even_with_gemini_enabled(client, pool, r
 
 async def test_fixed_mode_without_a_preset_uses_the_deterministic_mock_plan():
     result = await make_plan("queued before the switch", None, "fixed", None)
+    assert result.fallback_reason == "disabled"
     assert result.source == "mock"
 
 

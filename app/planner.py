@@ -11,11 +11,12 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.budget import DailyCap
+from app.providers.gemini_llm import BackupModel, generate_text, temporary_failure
 from app.providers.mock_llm import ProviderError
 
 log = logging.getLogger("planner")
@@ -108,10 +109,19 @@ class LivePlanSchema(PlanModel):
     tasks: list[PlanTask] = Field(min_length=6, max_length=10)
 
 
+# Only these codes cross the public API. Provider error messages may contain private data.
+FallbackReason = Literal[
+    "disabled", "not_configured", "daily_cap", "rate_limited", "timeout",
+    "high_demand", "unavailable", "invalid_plan",
+]
+
+
 @dataclass
 class PlanResult:
     plan: PlanModel
     source: str  # "fixed" | "gemini" | "mock" | "fallback"
+    fallback_reason: FallbackReason | None = None
+    used_backup: bool = False
 
 
 class CapExceeded(Exception):
@@ -155,7 +165,7 @@ class MockPlanner:
     """Deterministic diamond-shaped plan with an approval gate at the end, so every feature of
     the pipeline (parallel tasks, ordering, approval) is exercised without any API."""
 
-    async def plan(self, prompt: str) -> PlanResult:
+    async def plan(self, prompt: str, *, reason: FallbackReason | None = None) -> PlanResult:
         topic = prompt[:80]
         plan = PlanModel(
             tasks=[
@@ -189,7 +199,7 @@ class MockPlanner:
                 ),
             ]
         )
-        return PlanResult(plan, "mock")
+        return PlanResult(plan, "mock", reason)
 
 
 SYSTEM_PROMPT = (
@@ -245,14 +255,15 @@ class GeminiPlanner:
     rejects thinking fields). Gemma models get the instructions inside the prompt, since the
     Gemini API has not always accepted a system instruction for them."""
 
-    def __init__(self, client, model: str, cap: DailyCap):
+    def __init__(self, client, model: str, cap: DailyCap, backup: BackupModel | None = None):
         self.client, self.model, self.cap = client, model, cap
+        self.backup = backup
 
-    def _request(self, prompt: str, structured: bool) -> tuple[str, object]:
+    def _request(self, prompt: str, model: str, structured: bool) -> tuple[str, object]:
         from google.genai import types
 
         goal = f"Goal: {prompt}"
-        inline = self.model.startswith("gemma") or not structured
+        inline = model.removeprefix("models/").startswith("gemma") or not structured
         contents = f"{SYSTEM_PROMPT}\n\n{goal}" if inline else goal
         config = types.GenerateContentConfig(
             system_instruction=None if inline else SYSTEM_PROMPT,
@@ -262,45 +273,47 @@ class GeminiPlanner:
         return contents, config
 
     async def plan(self, prompt: str) -> PlanResult:
-        from google.genai import errors
-
-        from app.providers.gemini_llm import gemini_error
-
+        # A switch uses the existing second attempt, with a fresh daily reservation.
+        # Keep the choice local to this goal. Other workers share this planner.
+        model = self.model
         structured = True
         for attempt in range(1, PLAN_ATTEMPTS + 1):
             if not await self.cap.acquire():
                 raise CapExceeded()
-            contents, config = self._request(prompt, structured)
+            contents, config = self._request(prompt, model, structured)
+            backup = self.backup if model == self.model and attempt < PLAN_ATTEMPTS else None
             try:
-                response = await self.client.aio.models.generate_content(
-                    model=self.model, contents=contents, config=config
+                text = await generate_text(
+                    self.client, model, contents, config=config,
+                    timeout=backup.primary_timeout if backup else None,
                 )
-                text = response.text
-            except errors.APIError as e:
-                if structured and _unsupported_config(e):
-                    log.warning("%s rejected structured output, retrying as text", self.model)
+            except ProviderError as e:
+                if backup and temporary_failure(e):
+                    log.warning("Primary Gemini request failed (%s). Trying the backup.", e.status)
+                    model = backup.model
+                    continue
+                if structured and _unsupported_config(e.__cause__):
+                    log.warning("Model rejected structured output, retrying as text")
                     structured = False
                     continue
-                raise gemini_error(e) from e
-            except Exception as e:
-                # SDK transports vary by version. Limit this guard to the external call
-                # so cancellation, budget errors and plan validation stay separate.
-                raise ProviderError(503, f"Gemini call failed ({type(e).__name__})") from e
+                raise
             try:
                 plan = PlanModel.model_validate_json(_json_text(text if isinstance(text, str) else ""))
-                return PlanResult(plan, "gemini")
+                return PlanResult(plan, "gemini", used_backup=model != self.model)
             except (ValidationError, ValueError, json.JSONDecodeError) as e:
                 log.warning("planner attempt %d returned an invalid plan (%s)", attempt, type(e).__name__)
-        return PlanResult(fallback_plan(prompt), "fallback")
+        return PlanResult(fallback_plan(prompt), "fallback", "invalid_plan")
 
 
-def build_gemini_planner(redis, api_key: str, model: str, daily_cap: int) -> GeminiPlanner | None:
+def build_gemini_planner(
+    redis, api_key: str, model: str, daily_cap: int, backup: BackupModel | None = None
+) -> GeminiPlanner | None:
     """None when there is no API key: the system then runs on the mock planner only."""
     if not api_key:
         return None
     from google import genai
 
-    return GeminiPlanner(genai.Client(api_key=api_key), model, DailyCap(redis, daily_cap))
+    return GeminiPlanner(genai.Client(api_key=api_key), model, DailyCap(redis, daily_cap), backup)
 
 
 # ---- fixed planner (PLANNER=fixed) -------------------------------------------------------------
@@ -403,18 +416,30 @@ async def make_plan(
     deployment. Free text uses Gemini when available and under the cap, otherwise the mock."""
     if preset in PRESETS:
         return PlanResult(fixed_plan(preset), "fixed")
+    reason: FallbackReason
     if mode == "fixed":
-        return await MockPlanner().plan(prompt)
-    if gemini is not None:
+        reason = "disabled"
+    elif gemini is None:
+        reason = "not_configured"
+    else:
         try:
             return await asyncio.wait_for(gemini.plan(prompt), timeout=timeout)
         except CapExceeded:
-            log.warning("daily Gemini cap reached; using the mock planner")
+            reason = "daily_cap"
+            log.warning("Daily Gemini cap reached. Using the mock planner.")
         except TimeoutError:
-            log.warning("Gemini timed out; using the mock planner")
+            reason = "timeout"
+            log.warning("Gemini timed out. Using the mock planner.")
         except ProviderError as e:
-            outage = e.status in (408, 429) or 500 <= e.status < 600
-            if not outage and "high demand" not in str(e).lower():
+            if "high demand" in str(e).lower():
+                reason = "high_demand"
+            elif e.status == 429:
+                reason = "rate_limited"
+            elif e.status in (408, 504):
+                reason = "timeout"
+            elif 500 <= e.status < 600:
+                reason = "unavailable"
+            else:
                 raise
-            log.warning("Gemini unavailable (%s); using the mock planner", e.status)
-    return await MockPlanner().plan(prompt)
+            log.warning("Gemini unavailable (%s). Using the mock planner (%s).", e.status, reason)
+    return await MockPlanner().plan(prompt, reason=reason)

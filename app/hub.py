@@ -22,6 +22,7 @@ from redis.asyncio import Redis
 
 from app.circuit import circuit_key
 from app.event_publisher import EVENTS_STREAM, parse_event
+from app.goals import GOALS_WITH_PLAN
 from app.stats import active_worker_ids, compute_stats
 
 log = logging.getLogger("hub")
@@ -218,7 +219,7 @@ async def _read_snapshot(
     # Keep approval gates reachable after a busy spell. Both windows are bounded,
     # and a recent goal waiting for approval belongs in the response just once.
     goal_rows = await conn.fetch(
-        """
+        f"""
         WITH selected AS (
             (SELECT id FROM goals ORDER BY created_at DESC, id LIMIT $1)
             UNION
@@ -227,8 +228,9 @@ async def _read_snapshot(
                 WHERE t.goal_id = g.id AND t.status = 'awaiting_approval'
              ) ORDER BY g.created_at DESC, g.id LIMIT $1)
         )
-        SELECT id, prompt, status, plan_source, error, created_at, planned_at
-        FROM goals JOIN selected USING (id) ORDER BY created_at DESC, id
+        SELECT id, prompt, status, plan_source, error, created_at, planned_at,
+               fallback_reason, used_backup
+        FROM ({GOALS_WITH_PLAN}) g JOIN selected USING (id) ORDER BY created_at DESC, id
         """,
         SNAPSHOT_GOALS,
     )
@@ -272,7 +274,10 @@ async def _read_snapshot(
     return {
         "type": "snapshot",
         "goals": [
-            _row(g, "id", "prompt", "status", "plan_source", "error", "created_at", "planned_at")
+            _row(
+                g, "id", "prompt", "status", "plan_source", "fallback_reason", "used_backup",
+                "error", "created_at", "planned_at",
+            )
             for g in goal_rows
         ],
         "tasks": [

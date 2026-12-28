@@ -213,15 +213,19 @@ test.describe("backend wakes up", () => {
     await expect(blueprint).toContainText("Planning");
     await expect(blueprint).not.toContainText("Old task");
     send("task.created", { goal_id: "other", task_id: "other-task", name: "Other task" });
-    send("goal.planned", { goal_id: "g1", source: "mock" });
+    send("goal.planned", { goal_id: "other", source: "mock", fallback_reason: "timeout" });
+    send("goal.planned", { goal_id: "g1", source: "mock", fallback_reason: "high_demand" });
     send("task.created", { goal_id: "g1", task_id: "new-task", name: "Book venue" });
     await expect(blueprint).toContainText("Book venue");
     await expect(blueprint).toContainText("Demo planner");
+    await expect(card).toContainText("Gemini reported high demand");
+    await expect(card).not.toContainText("timed out");
     await expect(blueprint).not.toContainText("Other task");
     await expect(card).not.toContainText("Planning");
     await expect(card).toContainText("Plan a hackathon");
     await page.getByRole("button", { name: "Recorded", exact: true }).click();
     await expect(card).not.toContainText("Plan a hackathon");
+    await expect(card).not.toContainText("Gemini reported high demand");
     await expect(blueprint).not.toContainText("Demo planner");
   });
 

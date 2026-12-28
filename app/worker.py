@@ -444,11 +444,19 @@ async def handle_message(
                 payload.get("preset"),
                 timeout=provider_timeout,
             )
-            output = {"source": result.source, "tasks": [t.model_dump() for t in result.plan.tasks]}
+            output = {
+                "source": result.source,
+                "fallback_reason": result.fallback_reason,
+                "used_backup": result.used_backup,
+                "tasks": [t.model_dump() for t in result.plan.tasks],
+            }
             goal_id = UUID(payload["goal_id"])
 
             async def on_success(conn: asyncpg.Connection) -> None:
-                await store_plan(conn, goal_id, result.plan, result.source)
+                await store_plan(
+                    conn, goal_id, result.plan, result.source,
+                    fallback_reason=result.fallback_reason, used_backup=result.used_backup,
+                )
 
         else:
             latency = payload.get("mock_latency")
@@ -458,6 +466,8 @@ async def handle_message(
                 extra["on_progress"] = _progress_reporter(pool, job_id, worker_id, fence)
                 if getattr(provider, "routes_real", False) and not payload.get("demo_plan"):
                     extra["real"] = True
+                    if payload.get("prefer_backup") is True:
+                        extra["prefer_backup"] = True
             output = await asyncio.wait_for(
                 provider.complete(
                     payload.get("prompt", ""),
@@ -803,14 +813,20 @@ def build_worker_pool(
 ) -> "WorkerPool":
     """The production worker pool: real Gemini where configured (capped), circuit breaker and
     provider rate limit on, and the live-demo profile's back-off when LIVE_DEMO is set."""
-    from app.providers.gemini_llm import build_provider
+    from app.providers.gemini_llm import BackupModel, build_provider
 
     # PLANNER=fixed means no Gemini anywhere: no client is built, so no key is needed or used.
     api_key = settings.gemini_api_key if settings.planner == "gemini" else ""
+    backup_name = settings.gemini_fallback_model.strip()
+    backup = None
+    if backup_name and (
+        backup_name.removeprefix("models/") != settings.gemini_model.removeprefix("models/")
+    ):
+        backup = BackupModel(backup_name, settings.provider_timeout / 2)
     planner = build_gemini_planner(
-        redis, api_key, settings.gemini_model, settings.gemini_daily_cap
+        redis, api_key, settings.gemini_model, settings.gemini_daily_cap, backup
     )  # None without a key: the mock planner is used
-    provider = build_provider(redis, api_key, settings.gemini_model, settings.gemini_daily_cap)
+    provider = build_provider(redis, api_key, settings.gemini_model, settings.gemini_daily_cap, backup)
     return WorkerPool(
         pool,
         redis,
