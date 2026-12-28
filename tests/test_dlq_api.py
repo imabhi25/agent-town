@@ -79,7 +79,9 @@ async def test_sibling_failures_require_both_replays_and_preserve_approval(clien
 
     for index, job in enumerate(siblings):
         assert (await client.post(f"/dlq/{job['id']}/replay")).status_code == 200
-        assert await pool.fetchval("SELECT status FROM goals") == ("failed" if not index else "running")
+        assert await pool.fetchval("SELECT status FROM goals") == (
+            "failed" if not index else "running"
+        )
         async with pool.acquire() as conn, conn.transaction():
             await goals.complete_task(conn, job["task_id"], {"text": "done"})
     assert await pool.fetchval("SELECT status FROM tasks WHERE key='t4'") == "awaiting_approval"

@@ -697,6 +697,8 @@ class WorkerPool:
         self.recovery = recovery or RecoveryConfig()
         self.after_complete = after_complete
         self.heartbeats: dict[str, asyncio.Task] = {}
+        self.tokens: dict[str, str] = {}
+        self.control_lock = asyncio.Lock()  # serialize API starts and stops across awaits
         self.mover: asyncio.Task | None = None
         self.tasks: dict[str, asyncio.Task] = {}
         self._stop = asyncio.Event()
@@ -727,6 +729,7 @@ class WorkerPool:
         token = uuid.uuid4().hex
         # Beat once BEFORE the worker can read a message, so it never looks dead at start.
         await beat(self.redis, wid, self.recovery.heartbeat_ttl, token)
+        self.tokens[wid] = token
         self.heartbeats[wid] = asyncio.create_task(
             heartbeat_loop(
                 self.redis,
@@ -761,6 +764,7 @@ class WorkerPool:
         """Simulate a crash: cancel the worker AND its heartbeat. The message stays unacknowledged
         and the heartbeat key is left to expire on its own, like a process that died."""
         tasks = [self.tasks.pop(worker_id), self.heartbeats.pop(worker_id)]
+        del self.tokens[worker_id]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -780,6 +784,7 @@ class WorkerPool:
         if self.tasks:  # DEL with no keys is an error (every worker may have been killed)
             await self.redis.delete(*(heartbeat_key(w) for w in self.tasks))
         self.tasks.clear()
+        self.tokens.clear()
         self.heartbeats.clear()
         self.mover = None
 

@@ -1,6 +1,7 @@
 """Chaos endpoints, the synthetic load generator and /stats (mock jobs only)."""
 
 import asyncio
+from uuid import uuid4
 
 import pytest
 from helpers import CountingMock, _wait_for
@@ -68,6 +69,56 @@ async def test_start_replacement_workers(chaos, pool):
     assert (await client.post("/chaos/start", json={"worker_id": "worker-1"})).status_code == 409
     assert sorted(workers.tasks) == ["worker-1", "worker-2", "worker-3", "worker-4"]
     assert len(await _events(pool, "worker.started")) == 2
+
+
+async def test_simultaneous_starts_with_the_same_name_do_not_leak_a_worker(chaos, pool):
+    client, workers, _ = chaos
+    a, b = await asyncio.gather(
+        *(client.post("/chaos/start", json={"worker_id": "extra"}) for _ in range(2))
+    )
+    assert sorted([a.status_code, b.status_code]) == [200, 409]
+    assert len(await _events(pool, "worker.started")) == 1
+    assert set(workers.tasks) == set(workers.tokens) == set(workers.heartbeats)
+
+
+async def test_guided_kill_verifies_assignment_and_replaces_the_stopped_worker(chaos, pool):
+    client, workers, _ = chaos
+    assert (await client.post("/chaos/flood", json={"count": 1, "latency": 10})).is_success
+    job = await _wait_for(
+        lambda: pool.fetchrow("SELECT id, locked_by FROM jobs WHERE status = 'running'")
+    )
+    before = set(workers.tasks)
+    target = job["locked_by"]
+    request = {"worker_id": target, "expected_job_id": str(uuid4())}
+    assert (await client.post("/chaos/kill", json=request)).status_code == 409
+    assert set(workers.tasks) == before
+    request["expected_job_id"] = str(job["id"])
+    assert (await client.post("/chaos/kill", json=request)).is_success
+    assert set(workers.tasks) == (before - {target}) | {"worker-4"}
+    snapshot = (await client.get("/state")).json()
+    assert {w["id"] for w in snapshot["workers"]} == set(workers.tasks)
+    assert snapshot["queue"]["running"] == 1
+    assert snapshot["stats"]["active_workers"] == 3
+
+
+async def test_live_demo_preserves_one_recovery_worker_and_caps_the_pool(chaos, monkeypatch):
+    client, workers, _ = chaos
+    monkeypatch.setattr(settings, "live_demo", True)
+    assert (await client.post("/chaos/start", json={})).status_code == 409
+    for _ in range(2):
+        assert (await client.post("/chaos/kill", json={})).is_success
+    assert (await client.post("/chaos/kill", json={})).status_code == 409
+    assert len(workers.tasks) == 1
+    assert (await client.post("/chaos/start", json={})).is_success
+
+
+async def test_embedded_snapshot_shows_the_actual_failure_rate_and_sleeping_crew(chaos, redis):
+    client, workers, provider = chaos
+    provider.failure_rate = 0.65
+    await redis.delete(*(f"worker:hb:{wid}" for wid in workers.tasks))
+    snapshot = (await client.get("/state")).json()
+    assert snapshot["failure_rate"] == 0.65
+    assert len(snapshot["workers"]) == 3
 
 
 async def test_chaos_needs_workers_inside_the_api(client):

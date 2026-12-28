@@ -153,10 +153,22 @@ async def get_stats(request: Request):
     return await compute_stats(request.app.state.pool, request.app.state.redis)
 
 
+async def _snapshot(state, up_to: str = "+") -> dict:
+    # Embedded workers are known even while their heartbeat keys sleep or a crash's key
+    # has not yet expired. Separate worker processes still use heartbeat discovery.
+    workers = getattr(state, "workers", None)
+    ids = sorted(workers.tasks) if workers is not None else None
+    snapshot = await build_snapshot(state.pool, state.redis, up_to=up_to, worker_ids=ids)
+    if workers is not None:
+        mock = getattr(workers.provider, "mock", workers.provider)
+        snapshot["failure_rate"] = mock.failure_rate
+    return snapshot
+
+
 @app.get("/state")
 async def get_state(request: Request):
     """The same snapshot a WebSocket client receives on connect."""
-    return await build_snapshot(request.app.state.pool, request.app.state.redis)
+    return await _snapshot(request.app.state)
 
 
 @app.websocket("/ws")
@@ -170,7 +182,7 @@ async def ws_endpoint(websocket: WebSocket):
     await state.hub.ensure_active()
     client = state.hub.register(websocket.send_json, websocket.close)
     try:
-        snapshot = await build_snapshot(state.pool, state.redis, up_to=client.join_id)
+        snapshot = await _snapshot(state, up_to=client.join_id)
         await websocket.send_json(snapshot)
         client.start()
         while True:  # we only listen for the disconnect; clients send nothing

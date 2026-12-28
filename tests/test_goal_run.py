@@ -271,7 +271,11 @@ async def test_replaying_a_goal_job_restores_the_graph_and_approval(client, pool
     app.state.redis = redis
     failing = Unavailable()
     workers = WorkerPool(
-        pool, redis, failing, size=1, block_ms=50,
+        pool,
+        redis,
+        failing,
+        size=1,
+        block_ms=50,
         planner=failing if which == "planner" else None,
     )
     stop = asyncio.Event()

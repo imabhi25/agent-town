@@ -6,6 +6,7 @@ answer 409. Each action writes an event so the map and the log show what happene
 """
 
 import random
+from uuid import UUID
 
 import asyncpg
 from fastapi import APIRouter, HTTPException, Request
@@ -23,10 +24,11 @@ router = APIRouter(prefix="/chaos", tags=["chaos"])
 
 class KillIn(BaseModel):
     worker_id: str | None = None  # omit for a random worker
+    expected_job_id: UUID | None = None  # guided demo: stop only this in-flight job
 
 
 class StartIn(BaseModel):
-    worker_id: str | None = None  # omit for a fresh id
+    worker_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[\w.-]+$")
 
 
 class MockConfigIn(BaseModel):
@@ -81,28 +83,58 @@ async def status(request: Request):
 @router.post("/kill")
 async def kill(body: KillIn, request: Request):
     workers = await _guard(request)
-    if body.worker_id is None:
+    async with workers.control_lock:
+        if body.expected_job_id is not None and not body.worker_id:
+            raise HTTPException(status_code=400, detail="Choose the worker running this job.")
         if not workers.tasks:
             raise HTTPException(status_code=404, detail="no workers are running")
-        worker_id = random.choice(sorted(workers.tasks))
-    else:
-        worker_id = body.worker_id
+        worker_id = body.worker_id or random.choice(sorted(workers.tasks))
         if worker_id not in workers.tasks:
             raise HTTPException(status_code=404, detail=f"no running worker {worker_id}")
-    await workers.kill_worker(worker_id)  # a crash: its message stays pending for recovery
-    await _event(request, "worker.killed", {"worker": worker_id})
-    return {"killed": worker_id, "workers": sorted(workers.tasks)}
+        if (settings.live_demo or body.expected_job_id) and len(workers.tasks) == 1:
+            raise HTTPException(status_code=409, detail="Start a second worker for recovery first.")
+        if body.expected_job_id is None:
+            await workers.kill_worker(worker_id)
+            await _event(request, "worker.killed", {"worker": worker_id})
+        else:
+            # A client may have a stale event, or a different worker may now use this name.
+            # Hold the job lock until cancellation so the victim cannot finish and move on.
+            async with workers.pool.acquire() as conn, conn.transaction():
+                running = await conn.fetchval(
+                    """
+                    SELECT id FROM jobs WHERE id = $1 AND status = 'running'
+                        AND locked_by = $2 AND lock_token = $3 FOR UPDATE
+                    """,
+                    body.expected_job_id,
+                    worker_id,
+                    workers.tokens[worker_id],
+                )
+                if not running:
+                    raise HTTPException(status_code=409, detail="The worker has moved on.")
+                await workers.kill_worker(worker_id)
+                await add_event(
+                    conn, "worker.killed", {"worker": worker_id, "job_id": str(running)}
+                )
+            # Repeated guided demos should leave the shared crew at its starting size.
+            # A fresh ID leaves the dead consumer's heartbeat and pending message untouched.
+            replacement = workers.new_worker_id()
+            await workers.start_worker(replacement)
+            await _event(request, "worker.started", {"worker": replacement})
+        return {"killed": worker_id, "workers": sorted(workers.tasks)}
 
 
 @router.post("/start")
 async def start(body: StartIn, request: Request):
     workers = await _guard(request)
-    worker_id = body.worker_id or workers.new_worker_id()
-    if worker_id in workers.tasks:
-        raise HTTPException(status_code=409, detail=f"worker {worker_id} is already running")
-    await workers.start_worker(worker_id)
-    await _event(request, "worker.started", {"worker": worker_id})
-    return {"started": worker_id, "workers": sorted(workers.tasks)}
+    async with workers.control_lock:
+        if settings.live_demo and len(workers.tasks) >= workers.size:
+            raise HTTPException(status_code=409, detail="All live demo workers are running.")
+        worker_id = body.worker_id or workers.new_worker_id()
+        if worker_id in workers.tasks:
+            raise HTTPException(status_code=409, detail=f"worker {worker_id} is already running")
+        await workers.start_worker(worker_id)
+        await _event(request, "worker.started", {"worker": worker_id})
+        return {"started": worker_id, "workers": sorted(workers.tasks)}
 
 
 @router.post("/mock")
