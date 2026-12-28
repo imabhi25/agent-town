@@ -10,7 +10,7 @@ A fault-tolerant distributed job engine with crash recovery, retries, dead-lette
 
 ![Demo: a goal runs on the city map, a worker is killed mid-job, another worker reclaims the job, and the goal finishes after approval](docs/demo.gif)
 
-_A goal planned by the mock planner, a worker killed mid-job and its job reclaimed by another worker via `XAUTOCLAIM`, then a human approval, rendered on the interactive 3D town (Three.js, with a toggleable 2D PixiJS map). Recorded locally with shortened leases and played at 1.2x; re-record with [web/scripts/record-demo.mjs](web/scripts/record-demo.mjs)._
+_A worker stops while planning a weekend in Lisbon. Another worker reclaims its job with `XAUTOCLAIM`, then a human approves the final task. This [local recording](web/scripts/record-demo.mjs) uses the mock planner, a 2.5-second lease and 1.2× playback._
 
 ---
 
