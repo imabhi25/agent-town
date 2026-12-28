@@ -1,6 +1,9 @@
 """The launcher for the full-stack Playwright tests (scripts/e2e_backend.py)."""
 
 import importlib.util
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -59,6 +62,23 @@ def test_e2e_settings_are_valid():
     assert s.planner == "gemini" and s.gemini_api_key == ""
     assert s.embedded_workers
     assert s.heartbeat_ttl < s.lease_seconds
+
+
+@pytest.mark.parametrize("remote", ["DATABASE_URL", "REDIS_URL"])
+def test_k6_preflights_both_databases_before_resetting_either(remote):
+    env = {
+        "PATH": os.environ["PATH"],
+        "PY": sys.executable,
+        "DATABASE_URL": "postgresql://127.0.0.1:1/scratch",
+        "REDIS_URL": "redis://127.0.0.1:1/0",
+    }
+    env[remote] = "postgresql://private@host.invalid/demo"
+    result = subprocess.run(
+        ["bash", "bench/run.sh", "burst", "2", "10"],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert result.returncode != 0
+    assert "refusing to reset" in result.stderr and "private" not in result.stderr
 
 
 def test_launcher_cannot_inherit_a_live_provider_or_worker_profile(monkeypatch):
