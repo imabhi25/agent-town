@@ -12,7 +12,7 @@
     "e2e:fullstack": "playwright test -c playwright.fullstack.config.ts"
   },
   "dependencies": {
-    "@react-three/drei": "^9.114.3",
+    "@react-three/drei": "^9.122.0",
     "@react-three/fiber": "^8.17.10",
     "pixi.js": "^8.23.0",
     "react": "^18.3.1",
@@ -20,16 +20,16 @@
     "three": "^0.169.0"
   },
   "devDependencies": {
-    "@playwright/test": "1.49",
+    "@playwright/test": "^1.66.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",
     "@types/three": "^0.169.0",
     "@vitejs/plugin-react": "^4.7.0",
-    "jsdom": "^25.0.1",
+    "jsdom": "^29.0.0",
     "typescript": "^5.9.3",
-    "vite": "^5.4.21",
-    "vitest": "^2.1.9"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
   }
 }
