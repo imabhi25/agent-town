@@ -162,6 +162,30 @@ async def test_gemini_valid_plan(cap):
     assert call["config"].response_schema is LivePlanSchema
 
 
+async def test_review_waits_for_every_branch_even_if_model_lists_it_first(cap):
+    raw = plan_json(task("review", ["a"], True), task("a"), task("b", ["a"]), task("c"))
+    result = await GeminiPlanner(FakeClient(raw), "m", cap).plan("goal")
+    assert result.source == "gemini"
+    review, *_ = result.plan.tasks
+    assert review.depends_on == ["a", "b", "c"]
+    assert [t.id for t in result.plan.tasks if t.needs_approval] == ["review"]
+
+
+async def test_an_unambiguous_last_task_still_requires_approval(cap):
+    raw = plan_json(task("begin"), task("another"), task("end", ["begin", "another"]))
+    result = await GeminiPlanner(FakeClient(raw), "m", cap).plan("goal")
+    assert result.source == "gemini"
+    assert [t.id for t in result.plan.tasks if t.needs_approval] == ["end"]
+
+
+async def test_never_drop_requested_gates_to_repair_an_ambiguous_plan(cap):
+    raw = plan_json(task("a", approval=True), task("b", ["a"]), task("c", ["b"], True))
+    client = FakeClient(raw, raw)
+    result = await GeminiPlanner(client, "m", cap).plan("goal")
+    assert result.source == "fallback" and len(client.calls) == 2
+    assert result.plan.tasks[-1].needs_approval
+
+
 async def test_invalid_json_retries_once_then_succeeds(cap):
     client = FakeClient("not json {", VALID)
     result = await GeminiPlanner(client, "m", cap).plan("goal")

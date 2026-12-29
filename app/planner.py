@@ -11,17 +11,20 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from time import monotonic
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.budget import DailyCap
-from app.providers.gemini_llm import BackupModel, generate_text, temporary_failure
+from app.providers.gemini_llm import BackupModel, generate_text
 from app.providers.mock_llm import ProviderError
+from app.retry import temporary_failure
 
 log = logging.getLogger("planner")
 
 PLAN_ATTEMPTS = 2  # first try plus one retry
+PRIMARY_COOLDOWN_SECONDS = 300
 MAX_ROLE_LENGTH = 24
 MAX_GROUP_LENGTH = 40
 
@@ -155,7 +158,7 @@ def fallback_plan(prompt: str) -> PlanModel:
                 name="Review",
                 description="Check the draft and produce the final result.",
                 depends_on=["t2"],
-                needs_approval=False,
+                needs_approval=True,
             ),
         ]
     )
@@ -202,6 +205,22 @@ class MockPlanner:
         return PlanResult(plan, "mock", reason)
 
 
+def _reviewed_plan(plan: PlanModel) -> PlanModel:
+    """A live review must wait for all branches. Only connect independent leaves to
+    another leaf, so a valid DAG stays acyclic. Never silently remove a requested gate."""
+    parents = {dep for task in plan.tasks for dep in task.depends_on}
+    leaves = [task for task in plan.tasks if task.id not in parents]
+    gates = [task for task in plan.tasks if task.needs_approval]
+    if not gates and len(leaves) == 1:
+        leaves[0].needs_approval = True
+        return plan
+    if len(gates) != 1 or gates[0].id in parents:
+        raise ValueError("no unambiguous final review")
+    review = gates[0]
+    review.depends_on.extend(task.id for task in leaves if task.id != review.id)
+    return plan
+
+
 SYSTEM_PROMPT = (
     "You are the planner for a team of AI agents that work in parallel. Break the user's goal "
     "into 6 to 10 concrete tasks that form a dependency graph, organised in 3 or 4 thematic "
@@ -219,7 +238,8 @@ SYSTEM_PROMPT = (
     "Designer, Writer, Analyst, Tester, Reviewer or Ops. One or two words, no punctuation.\n"
     "- End with exactly one final approval gate: a last task (role Reviewer) that depends on "
     "the tasks that finish the work and has needs_approval=true. Every other task has "
-    "needs_approval=false.\n"
+    "needs_approval=false. Each intermediate task contributes one distinct part. "
+    "The review combines all branches into one finished answer for the user.\n"
     "Reply with JSON only."
 )
 
@@ -258,6 +278,7 @@ class GeminiPlanner:
     def __init__(self, client, model: str, cap: DailyCap, backup: BackupModel | None = None):
         self.client, self.model, self.cap = client, model, cap
         self.backup = backup
+        self._backup_until = 0.0
 
     def _request(self, prompt: str, model: str, structured: bool) -> tuple[str, object]:
         from google.genai import types
@@ -274,23 +295,29 @@ class GeminiPlanner:
 
     async def plan(self, prompt: str) -> PlanResult:
         # A switch uses the existing second attempt, with a fresh daily reservation.
-        # Keep the choice local to this goal. Other workers share this planner.
-        model = self.model
+        # After a confirmed failover, spare nearby goals a wasted primary call. The
+        # preference expires even under continuous load. No background probes or Redis keys.
+        preferred_backup = self.backup if monotonic() < self._backup_until else None
+        model = preferred_backup.model if preferred_backup else self.model
         structured = True
         for attempt in range(1, PLAN_ATTEMPTS + 1):
             if not await self.cap.acquire():
                 raise CapExceeded()
             contents, config = self._request(prompt, model, structured)
-            backup = self.backup if model == self.model and attempt < PLAN_ATTEMPTS else None
+            alternate = self.backup if attempt < PLAN_ATTEMPTS else None
             try:
                 text = await generate_text(
                     self.client, model, contents, config=config,
-                    timeout=backup.primary_timeout if backup else None,
+                    timeout=alternate.first_timeout if alternate else None,
                 )
             except ProviderError as e:
-                if backup and temporary_failure(e):
-                    log.warning("Primary Gemini request failed (%s). Trying the backup.", e.status)
-                    model = backup.model
+                if alternate and temporary_failure(e):
+                    if model == self.model:
+                        log.warning("Primary Gemini request failed (%s). Trying the backup.", e.status)
+                        model = alternate.model
+                    else:
+                        log.warning("Backup Gemini request failed (%s). Trying the primary.", e.status)
+                        model = self.model
                     continue
                 if structured and _unsupported_config(e.__cause__):
                     log.warning("Model rejected structured output, retrying as text")
@@ -298,7 +325,12 @@ class GeminiPlanner:
                     continue
                 raise
             try:
-                plan = PlanModel.model_validate_json(_json_text(text if isinstance(text, str) else ""))
+                raw = _json_text(text if isinstance(text, str) else "")
+                plan = _reviewed_plan(PlanModel.model_validate_json(raw))
+                if model == self.model:
+                    self._backup_until = 0.0
+                elif not preferred_backup:
+                    self._backup_until = monotonic() + PRIMARY_COOLDOWN_SECONDS
                 return PlanResult(plan, "gemini", used_backup=model != self.model)
             except (ValidationError, ValueError, json.JSONDecodeError) as e:
                 log.warning("planner attempt %d returned an invalid plan (%s)", attempt, type(e).__name__)

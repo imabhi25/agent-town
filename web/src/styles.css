@@ -331,8 +331,15 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .plan-note { margin: 6px 0 0; color: #475569; font-size: 0.76rem; line-height: 1.4; }
 .task-results { margin-top: 8px; font-size: 0.78rem; line-height: 1.45; }
 .task-results summary { cursor: pointer; font-weight: 700; color: var(--violet); }
-.task-results > div { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.task-results > div, .result-step { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
 .task-results p { margin: 3px 0; white-space: pre-wrap; }
+.task-results [role="heading"] { font-weight: 700; font-size: 1.1em; }
+.task-results .final-result p { margin-block: 8px; line-height: 1.55; }
+.task-results .result-step summary { color: var(--ink); font-weight: 500; padding-block: 4px; }
+.result-step summary::marker { color: var(--violet); }
+.result-step p { color: #475569; }
+.result-copy { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.74rem; }
+.result-copy button { font: inherit; color: var(--violet-hover); font-weight: 650; }
 .result-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .result-source {
   padding: 1px 6px;

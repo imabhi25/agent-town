@@ -129,7 +129,9 @@ def task_idempotency_key(task_id: UUID) -> str:
     return f"task:{task_id}"
 
 
-def build_task_prompt(goal_prompt: str, task: asyncpg.Record, deps: list[asyncpg.Record]) -> str:
+def build_task_prompt(
+    goal_prompt: str, task: asyncpg.Record, deps: list[asyncpg.Record], *, gemini: bool = False
+) -> str:
     """The text sent to the provider: the goal, this task, and the outputs of its dependencies."""
     lines = [f"Goal: {goal_prompt}", f"Task: {task['name']}. {task['description']}"]
     if deps:
@@ -137,6 +139,21 @@ def build_task_prompt(goal_prompt: str, task: asyncpg.Record, deps: list[asyncpg
         for d in deps:
             output = json.loads(d["output"]) if d["output"] else {}
             lines.append(f"- {d['name']}: {output.get('text', '')}")
+    if gemini:
+        # A bare goal caused each intermediate worker to repeat the entire deliverable.
+        lines.append(
+            "Use prior results as reference material. Never claim external actions were taken."
+        )
+        if task["needs_approval"]:
+            lines.append(
+                "Review and combine the contributions into one self-contained final answer. "
+                "Follow the user's requested format and length. Return the finished work directly."
+            )
+        else:
+            lines.append(
+                "Complete only your assigned task. Return its specific contribution for the next "
+                "worker in concise plain text. Leave the full deliverable to the final reviewer."
+            )
     return "\n".join(lines)
 
 
@@ -155,7 +172,8 @@ async def enqueue_task(conn: asyncpg.Connection, goal_id: UUID, task_id: UUID) -
         goal_id,
     )
     task = await conn.fetchrow(
-        "SELECT id, name, description, depends_on, status FROM tasks WHERE id = $1", task_id
+        "SELECT id, name, description, depends_on, status, needs_approval FROM tasks WHERE id = $1",
+        task_id,
     )
     if task is None or task["status"] not in ("pending", "awaiting_approval"):
         return False
@@ -165,7 +183,9 @@ async def enqueue_task(conn: asyncpg.Connection, goal_id: UUID, task_id: UUID) -
     payload = {
         "goal_id": str(goal_id),
         "task_id": str(task_id),
-        "prompt": build_task_prompt(goal["prompt"], task, deps),
+        "prompt": build_task_prompt(
+            goal["prompt"], task, deps, gemini=goal["plan_source"] == "gemini"
+        ),
     }
     # Presets and fallback plans are wholly offline, even on a Gemini deployment.
     if goal["plan_source"] in ("fixed", "mock", "fallback"):

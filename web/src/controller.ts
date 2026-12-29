@@ -5,7 +5,7 @@
 //  - The backend is pinged in the background (health.ts). When it answers, and the visitor has
 //    not picked anything yet, the page switches to live by itself.
 //  - Every switch resets the store first, so recorded and live events never share a view.
-//  - If the live socket drops, fall back to a recording and say why.
+//  - If the socket drops, play a recording while reconnecting. A manual replay choice wins.
 import type { ApiResult, GoalApiResult } from "./api";
 import type { Connection } from "./connection";
 import type { HealthMonitor, HealthState } from "./health";
@@ -39,6 +39,7 @@ export interface UiState {
   total: number;
   health: HealthState;
   healthReason: string;
+  connecting?: boolean;
   wakeStartedAt: number; // health.startedAt, for the "waking (12s)" hint
   /** Empty when live controls work; otherwise the reason they are off (shown as a tooltip). */
   liveOffReason: string;
@@ -59,7 +60,8 @@ export class Controller {
   private token = 0; // bumped on every switch: a slow trace load from before the switch is ignored
   private indexToken = 0;
   private speed = 1; // kept across presets
-  private userChose = false; // after any manual choice, never auto-switch to live
+  private choseRecording = false;
+  private pending: Connection | null = null;
   private listeners = new Set<() => void>();
   private cached: UiState;
 
@@ -96,28 +98,34 @@ export class Controller {
 
   /** The visitor picked a recorded preset. */
   async selectPreset(id: string) {
-    this.userChose = true;
-    this.notice = "";
+    this.chooseRecording();
     await this.showPreset(id);
   }
 
   async goRecorded() {
-    this.userChose = true;
-    this.notice = "";
+    this.chooseRecording();
     if (this.mode === "live") await this.showPreset(this.preset ?? this.presets[0]?.preset ?? "chaos-recovery");
+    else this.emit();
   }
 
   goLive() {
     if (this.mode === "live" || this.deps.health.state !== "connected") return;
+    this.cancelPending();
+    const conn = this.deps.makeConnection(this.deps.store);
+    this.useLive(conn);
+    conn.start();
+  }
+
+  private useLive(conn: Connection) {
     this.stopSources();
+    this.choseRecording = false;
     this.token++;
     this.mode = "live";
     this.notice = "";
     this.error = "";
     this.loading = false;
     this.deps.store.reset(); // nothing recorded may remain in the view
-    this.conn = this.deps.makeConnection(this.deps.store);
-    this.conn.start();
+    this.conn = conn;
     this.emit();
   }
 
@@ -131,16 +139,16 @@ export class Controller {
     const r = await this.deps.submitGoal(pending.prompt, preset);
     if (this.goal !== pending) return r; // switched modes during the request
     this.goal = r.ok && r.goalId ? { ...pending, id: r.goalId } : previous;
-    this.report(r);
+    if (!r.ok || this.mode === "live") this.report(r);
     return r;
   }
 
   // ---- playback (recorded mode) ----
-  play() { this.userChose = true; this.replayer?.play(); }
-  pause() { this.userChose = true; this.replayer?.pause(); }
-  restart() { this.userChose = true; this.replayer?.restart(); }
+  play() { this.chooseRecording(); this.replayer?.play(); }
+  pause() { this.chooseRecording(); this.replayer?.pause(); }
+  restart() { this.chooseRecording(); this.replayer?.restart(); }
   setSpeed(speed: number) {
-    this.userChose = true;
+    this.chooseRecording();
     this.speed = speed;
     this.replayer?.setSpeed(speed);
     this.emit();
@@ -160,6 +168,8 @@ export class Controller {
   dispose() {
     this.token++;
     this.indexToken++;
+    this.goal = undefined;
+    this.cancelPending();
     this.stopSources();
     this.deps.health.stop();
     this.mode = "recorded";
@@ -198,8 +208,19 @@ export class Controller {
     this.replayer.play();
   }
 
-  private stopSources() {
+  private cancelPending() {
+    this.pending?.stop();
+    this.pending = null;
+  }
+
+  private chooseRecording() {
+    this.cancelPending();
+    this.choseRecording = true;
+    this.notice = "";
     this.goal = undefined;
+  }
+
+  private stopSources() {
     this.replayer?.dispose();
     this.replayer = null;
     this.conn?.stop();
@@ -207,8 +228,16 @@ export class Controller {
   }
 
   private onHealth() {
-    if (this.deps.health.state === "connected" && this.mode === "recorded" && !this.userChose) {
-      this.goLive(); // nobody chose anything yet: show the real thing
+    if (this.deps.health.state !== "connected") this.cancelPending();
+    else if (this.mode === "recorded" && !this.choseRecording && !this.pending) {
+      const conn = this.deps.makeConnection(this.deps.store);
+      this.pending = conn;
+      conn.start((ready) => {
+        if (this.pending !== conn) return;
+        this.pending = null;
+        if (ready) this.useLive(conn);
+        else this.deps.health.markLost();
+      });
     }
     this.emit();
   }
@@ -216,8 +245,7 @@ export class Controller {
   private onStore() {
     // The live socket closed (the backend went away): fall back to a recording.
     if (this.mode === "live" && this.deps.store.status === "closed") {
-      this.userChose = true; // do not bounce back to live on our own
-      this.notice = "The live backend disconnected, so this is a recorded trace. It will be offered again when the backend is back.";
+      this.notice = "The live backend disconnected. Playing a recording while we reconnect.";
       this.deps.health.markLost();
       void this.showPreset(this.preset ?? this.presets[0]?.preset ?? "chaos-recovery");
     }
@@ -236,7 +264,7 @@ export class Controller {
     const r = this.replayer;
     return {
       mode: this.mode,
-      goal: this.goal,
+      goal: this.mode === "live" ? this.goal : undefined,
       presets: this.presets,
       preset: this.preset,
       loading: this.loading,
@@ -248,6 +276,7 @@ export class Controller {
       total: r?.events.length ?? 0,
       health: this.deps.health.state,
       healthReason: this.deps.health.reason,
+      connecting: !!this.pending,
       wakeStartedAt: this.deps.health.startedAt,
       liveOffReason: this.liveOffReason(),
     };

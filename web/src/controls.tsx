@@ -25,8 +25,8 @@ export function StatusPill({ ui, now = Date.now }: { ui: UiState; now?: () => nu
     return () => clearInterval(id);
   }, [ui.health, now]);
   const elapsed = t - ui.wakeStartedAt;
-  const label = compactStatus(ui.health, elapsed);
-  const title = wakeHint(ui.health, elapsed, ui.healthReason);
+  const label = ui.connecting ? "Connecting…" : compactStatus(ui.health, elapsed);
+  const title = ui.connecting ? "Waiting for the live town snapshot" : wakeHint(ui.health, elapsed, ui.healthReason);
   return (
     <span className={`pill ${ui.health}`} role="status" data-testid="pill" title={title}>
       {label}

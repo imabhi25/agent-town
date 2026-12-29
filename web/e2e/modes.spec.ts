@@ -246,14 +246,42 @@ test.describe("backend wakes up", () => {
   });
 
   test("falls back to a recording when the live socket drops", async ({ page }) => {
+    await page.clock.install();
     const live = await wake(page);
     await page.goto("/");
     await live.connected;
     await expect(page.getByTestId("mode")).toHaveText("Live stream");
+    await page.getByRole("textbox").fill("keep the unfinished draft");
     live.close();
     await expect(page.getByTestId("notice")).toContainText("live backend disconnected");
     await expect(pill(page)).toHaveText("Offline");
     await expect(page.getByTestId("mode")).toHaveText("Trace replay");
+    await page.clock.fastForward(15_000);
+    await expect(page.getByTestId("mode")).toHaveText("Live stream");
+    await expect(page.getByRole("textbox")).toHaveValue("keep the unfinished draft");
+    await expect(page.getByTestId("notice")).toHaveCount(0);
+    expect(live.posts).toEqual([]);
+  });
+
+  test("a missing first snapshot does not interrupt the replay or require a reload", async ({ page }) => {
+    await page.clock.install();
+    await page.route("**/healthz", (r) => r.fulfill({ json: { status: "ok", live: true } }));
+    await page.route("**/config", (r) => r.fulfill({ json: { planner: "gemini", presets: [] } }));
+    let connections = 0;
+    await page.routeWebSocket(/\/ws$/, (socket) => {
+      if (++connections > 1) socket.send(JSON.stringify(liveSnapshot));
+    });
+    await page.goto("/");
+    await expect(pill(page)).toHaveText("Connecting…");
+    await expect(summary(page)).toContainText("workers");
+    await expect(page.getByTestId("mode")).toHaveText("Trace replay");
+    await page.clock.fastForward(15_000);
+    await expect(pill(page)).toHaveText("Offline");
+    await expect(page.getByTestId("mode")).toHaveText("Trace replay");
+    await page.clock.fastForward(15_000);
+    await expect(page.getByTestId("mode")).toHaveText("Live stream");
+    await expect(page.getByRole("textbox")).toBeEnabled();
+    expect(connections).toBe(2);
   });
 
   test("choosing a preset before the backend answers keeps the recording", async ({ page }) => {

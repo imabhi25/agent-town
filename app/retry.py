@@ -13,7 +13,10 @@ from app.providers.mock_llm import ProviderError
 DELAYED_KEY = "jobs:delayed"  # sorted set: member = job id, score = unix time it is due
 DLQ_STREAM = "dlq"  # dead jobs; Postgres jobs.status = 'dead' is the source of truth
 
-RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+def temporary_failure(error: ProviderError) -> bool:
+    """A transport or server failure can use the other model. Never switch on a 429."""
+    return error.status == 408 or 500 <= error.status < 600
 
 
 class _Uniform(Protocol):
@@ -38,7 +41,7 @@ def is_retryable(error: BaseException) -> bool:
     if isinstance(error, TimeoutError):
         return True
     if isinstance(error, ProviderError):
-        return error.status in RETRYABLE_STATUSES
+        return error.status == 429 or temporary_failure(error)
     return False
 
 
