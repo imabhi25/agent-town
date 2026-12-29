@@ -26,6 +26,31 @@ def outage(code=503):
     return errors.APIError(code, {"error": {"message": "private provider response"}})
 
 
+@pytest.mark.parametrize("planning", [True, False])
+@pytest.mark.parametrize("blocked_prompt", [True, False])
+async def test_provider_declines_never_trigger_another_model(redis, planning, blocked_prompt):
+    client = FakeClient()
+
+    async def blocked(**kwargs):
+        client.calls.append(kwargs)
+        if blocked_prompt:
+            return types.GenerateContentResponse(
+                prompt_feedback={"block_reason": "SAFETY", "block_reason_message": "private"}
+            )
+        return types.GenerateContentResponse(candidates=[{"finish_reason": "SAFETY"}])
+
+    client.aio.models.generate_content = blocked
+    cap = DailyCap(redis, 3)
+    with pytest.raises(ProviderError) as error:
+        if planning:
+            await make_plan("goal", GeminiPlanner(client, "primary", cap, BACKUP))
+        else:
+            provider = RoutingProvider(CountingMock(), client, "primary", cap, BACKUP)
+            await provider.complete("task", real=True)
+    assert error.value.status == 400 and "private" not in str(error.value)
+    assert len(client.calls) == 1
+
+
 async def test_sdk_rebuilds_the_schema_request_for_the_backup(redis):
     """Serialize the actual SDK requests on a local transport with no network or real key."""
     requests = []
@@ -108,6 +133,56 @@ async def test_backup_plan_survives_worker_restart_and_approval(client, pool, re
     assert [o["text"] for o in outputs] == ["research", "draft", "review"]
     assert all(o["source"] == "gemini" and o["used_backup"] for o in outputs)
     assert [c["model"] for c in fake.calls] == ["gemma-primary"] + [BACKUP.model] * 4
+    assert "only your assigned task" in fake.calls[2]["contents"]
+    assert "research" in fake.calls[3]["contents"]
+    assert "final answer" in fake.calls[4]["contents"]
+    assert "draft" in fake.calls[4]["contents"]
+
+
+async def test_planner_temporarily_prefers_a_working_backup_then_checks_primary(redis, monkeypatch):
+    now = 1000
+    monkeypatch.setattr("app.planner.monotonic", lambda: now)
+    fake = FakeClient(outage(), VALID, VALID, VALID)
+    planner = GeminiPlanner(fake, "primary", DailyCap(redis, 4), BACKUP)
+    assert (await planner.plan("first")).used_backup
+    now += 299
+    assert (await planner.plan("second")).used_backup
+    now += 2
+    assert not (await planner.plan("third")).used_backup
+    assert [c["model"] for c in fake.calls] == ["primary", BACKUP.model, BACKUP.model, "primary"]
+    assert (await make_plan("over budget", planner)).fallback_reason == "daily_cap"
+
+
+async def test_backup_problem_during_cooldown_can_restore_primary_immediately(redis):
+    fake = FakeClient(outage(), VALID, outage(), VALID, VALID)
+    planner = GeminiPlanner(fake, "primary", DailyCap(redis, 5), BACKUP)
+    assert (await planner.plan("one")).used_backup
+    assert not (await planner.plan("two")).used_backup
+    assert not (await planner.plan("three")).used_backup
+    assert [c["model"] for c in fake.calls] == [
+        "primary", BACKUP.model, BACKUP.model, "primary", "primary",
+    ]
+
+
+@pytest.mark.parametrize("prefer_backup", [True, False])
+@pytest.mark.parametrize("reply", [outage(), "", "bad\x00data", None])
+async def test_a_temporary_task_failure_can_switch_in_either_direction(redis, prefer_backup, reply):
+    fake = FakeClient(reply, "working result")
+    provider = RoutingProvider(CountingMock(), fake, "primary", DailyCap(redis, 2), BACKUP)
+    result = await provider.complete("task", real=True, prefer_backup=prefer_backup)
+    models = [BACKUP.model, "primary"] if prefer_backup else ["primary", BACKUP.model]
+    assert [c["model"] for c in fake.calls] == models
+    assert result == {"text": "working result", "source": "gemini", "used_backup": not prefer_backup}
+
+
+@pytest.mark.parametrize("code", [400, 401, 403, 404, 429])
+async def test_a_preferred_backup_cannot_bypass_a_permanent_error_or_rate_limit(redis, code):
+    fake = FakeClient(outage(code), "unexpected")
+    provider = RoutingProvider(CountingMock(), fake, "primary", DailyCap(redis, 2), BACKUP)
+    with pytest.raises(ProviderError) as error:
+        await provider.complete("task", real=True, prefer_backup=True)
+    assert error.value.status == code
+    assert [c["model"] for c in fake.calls] == [BACKUP.model]
 
 
 @pytest.mark.parametrize("code", [400, 401, 403, 404, 429])

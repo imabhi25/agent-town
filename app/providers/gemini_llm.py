@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from app.budget import DailyCap
 from app.providers.mock_llm import MockLLM, ProviderError
+from app.retry import temporary_failure
 
 if TYPE_CHECKING:
     from google.genai import errors
@@ -19,12 +20,13 @@ if TYPE_CHECKING:
 @dataclass(frozen=True)
 class BackupModel:
     model: str
-    primary_timeout: float
+    first_timeout: float
 
 
-def temporary_failure(error: ProviderError) -> bool:
-    # A rate limit, a bad request or an invalid credential must never trigger another model.
-    return error.status == 408 or 500 <= error.status < 600
+_DECLINED = {
+    "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "MODEL_ARMOR",
+    "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION",
+}
 
 
 def gemini_error(error: "errors.APIError") -> ProviderError:
@@ -44,7 +46,18 @@ async def generate_text(client, model: str, contents: str, *, config=None, timeo
             response = await client.aio.models.generate_content(
                 model=model, contents=contents, config=config
             )
+            # Explicit refusals can arrive as HTTP 200 without text. They are final,
+            # not a transport fault or an invitation to try another model.
+            feedback = getattr(response, "prompt_feedback", None)
+            blocked = getattr(feedback, "block_reason", None)
+            candidates = getattr(response, "candidates", None) or []
+            if blocked not in (None, "BLOCKED_REASON_UNSPECIFIED") or any(
+                c.finish_reason in _DECLINED for c in candidates
+            ):
+                raise ProviderError(400, "Gemini declined the request")
             return response.text
+    except ProviderError:
+        raise
     except errors.APIError as e:
         raise gemini_error(e) from e
     except TimeoutError as e:
@@ -83,24 +96,27 @@ class RoutingProvider:
         # approval or restart. Never send an arbitrary model name from a job to the SDK.
         models = [self.model]
         if self.backup:
-            models = [self.backup.model] if prefer_backup else [self.model, self.backup.model]
-        for model in models:
+            models.append(self.backup.model)
+            if prefer_backup:
+                # Approval may have taken hours. The primary may now be the healthy one.
+                models.reverse()
+        for index, model in enumerate(models):
             if not requested or not await self.cap.acquire():
                 break
-            primary = self.backup is not None and model == self.model
+            alternate = self.backup if index == 0 else None
             try:
                 text = await generate_text(
                     self.client,
                     model,
                     prompt,
-                    timeout=self.backup.primary_timeout if primary else None,
+                    timeout=alternate.first_timeout if alternate else None,
                 )
+                if not isinstance(text, str) or not text.strip() or "\x00" in text:
+                    raise ProviderError(502, "Gemini returned no usable text")
             except ProviderError as e:
-                if primary and temporary_failure(e):
+                if alternate and temporary_failure(e):
                     continue
                 raise
-            if not isinstance(text, str) or not text.strip() or "\x00" in text:
-                raise ProviderError(502, "Gemini returned no usable text")
             return {"text": text, "source": "gemini", "used_backup": model != self.model}
         output = await self.mock.complete(
             prompt, mode=mode, latency=latency, on_progress=on_progress, fence=fence

@@ -40,7 +40,7 @@ def test_custom_base_and_cap():
     assert backoff_delay(10, base=0.01, cap=0.05, rng=MaxRng()) == 0.05
 
 
-@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504, 599])
 def test_retryable_provider_statuses(status):
     assert is_retryable(ProviderError(status, "x"))
 
