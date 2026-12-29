@@ -1,7 +1,11 @@
 """Deployment safety: hosted-database pool settings, migrations on an empty database, the
 live-demo configuration checks and the WebSocket origin check."""
 
+import os
 import re
+import shutil
+import subprocess
+import textwrap
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -265,9 +269,46 @@ def test_keep_alive_pings_healthz_more_often_than_render_spins_down():
     """Render free spins down after ~15 idle minutes; the cron must fire well inside that, and it
     must hit /healthz, which touches neither Postgres nor Redis (so it costs no free-tier budget)."""
     wf = (ROOT / ".github" / "workflows" / "keep-alive.yml").read_text()
-    cron = re.search(r'cron:\s*"\*/(\d+) \* \* \* \*"', wf)
-    assert cron, "expected an every-N-minutes cron"
-    assert int(cron.group(1)) <= 10
+    cron = re.search(r'cron:\s*"(\d+)-59/(\d+) \* \* \* \*"', wf)
+    assert cron, "stagger the pings away from the start of the hour"
+    offset, interval = map(int, cron.groups())
+    assert 0 < offset < interval <= 10
     assert "https://agent-town-api.onrender.com/healthz" in wf
-    assert "--max-time" in wf and "--retry" in wf  # a cold start must not fail the first try
+    assert "--max-time" in wf and "--connect-timeout" in wf
     assert "permissions: {}" in wf  # a ping needs no token
+
+
+@pytest.mark.skipif(not shutil.which("bash") or not shutil.which("jq"), reason="Linux runner tools")
+@pytest.mark.parametrize(
+    ("scenario", "success", "calls"),
+    [("cold", True, 9), ("warm", True, 1), ("paused", False, 1), ("down", False, 13)],
+)
+def test_keep_alive_handles_cold_starts_and_checks_the_body(tmp_path, scenario, success, calls):
+    """Run the actual workflow shell with a fake clock and no network."""
+    wf = (ROOT / ".github" / "workflows" / "keep-alive.yml").read_text()
+    script = textwrap.dedent(wf.split("run: |\n", 1)[1])
+    stubs = r"""
+    curl() {
+        echo ping >> calls
+        case "$SCENARIO" in
+            down) return 22 ;;
+            paused) echo '{"status":"ok","live":false}'; return ;;
+            cold)
+                case $(wc -l < calls) in
+                    [1-6]) return 22 ;;
+                    7) echo '<html>Waking</html>'; return ;;
+                    8) echo '{"status":"starting"}'; return ;;
+                esac ;;
+        esac
+        echo '{"status":"ok","live":true,"sleeping":true}'
+    }
+    sleep() { SECONDS=$((SECONDS + $1)); }
+    """
+    run = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", stubs + script],
+        cwd=tmp_path, env={**os.environ, "SCENARIO": scenario, "HEALTH_URL": "https://test.invalid"},
+        text=True, capture_output=True, timeout=5, check=False,
+    )
+    assert (run.returncode == 0) == success, run.stderr
+    assert (tmp_path / "calls").read_text().count("ping") == calls
+    assert "<html>" not in run.stdout
