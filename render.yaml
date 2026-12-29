@@ -15,8 +15,9 @@ services:
         value: "true"              # Neon starts empty: apply migrations/*.sql at startup
       - key: TRUST_FORWARDED_FOR
         value: "true"              # Render's proxy sets X-Forwarded-For: per-IP limits need it
-      - key: PLANNER
-        value: "fixed"             # presets only: no Gemini, no key, no quota, same demo every time
+      # Select PLANNER, both model IDs and daily caps on the service. Render preserves
+      # omitted keys during sync. New services use Settings defaults (fixed presets,
+      # no model calls, 50 Gemini calls and 30 goals per day when enabled).
       - key: DATABASE_URL
         sync: false                # Neon direct connection string, with ?sslmode=require
       - key: REDIS_URL
@@ -25,9 +26,3 @@ services:
         sync: false                # the Vercel origin, e.g. https://agent-town.vercel.app
       - key: GEMINI_API_KEY
         sync: false                # optional: empty = mock planner only
-      - key: GEMINI_MODEL
-        value: "gemma-4-26b-a4b-it" # Gemma 4 plans goals when PLANNER=gemini and a key is set
-      - key: GEMINI_DAILY_CAP
-        value: "50"
-      - key: LIVE_GOALS_DAILY_CAP
-        value: "30"

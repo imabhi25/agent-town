@@ -254,6 +254,24 @@ def test_the_browser_bundle_source_never_reads_an_api_key():
     assert (ROOT / "web" / ".env.example").read_text().count("=") == 1
 
 
+def test_blueprint_preserves_service_model_selection_and_limits(monkeypatch):
+    # A Blueprint sync must leave an existing deployment's configuration alone.
+    keys = {
+        "PLANNER", "GEMINI_MODEL", "GEMINI_FALLBACK_MODEL", "GEMINI_DAILY_CAP",
+        "LIVE_GOALS_DAILY_CAP",
+    }
+    declared = set(re.findall(r"- key: (\w+)", (ROOT / "render.yaml").read_text()))
+    assert keys.isdisjoint(declared)
+    # First-time deployments still start in preset mode, with the same daily limits.
+    for key in keys:
+        monkeypatch.delenv(key, raising=False)
+    defaults = Settings(_env_file=None)
+    assert defaults.planner == "fixed" and defaults.gemini_fallback_model == ""
+    assert (defaults.gemini_daily_cap, defaults.live_goals_daily_cap) == (50, 30)
+    example = (ROOT / ".env.example").read_text().splitlines()
+    assert f"GEMINI_MODEL={defaults.gemini_model}" in example
+
+
 def test_clean_url_drops_neon_channel_binding():
     # Neon's connection string ends with channel_binding=require, which asyncpg would send to the
     # server as a setting and fail on. sslmode must survive.
