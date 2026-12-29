@@ -16,12 +16,16 @@ class FakeSocket implements SocketLike {
 const ev = (id: number): TownEvent => ({ id, stream_id: `${id}-0`, type: "t", payload: {}, ts: `2026-01-01T00:00:0${id}.000+00:00` });
 const snap = (events: TownEvent[]): Snapshot => ({ type: "snapshot", goals: [], tasks: [], workers: [], queue: {}, stats: {}, events, last_event_id: "0-0" });
 
-function setup(fetchImpl: (url: string) => Promise<unknown> = async () => snap([ev(1), ev(2), ev(3)])) {
+function setup(
+  fetchImpl: (url: string) => Promise<unknown> = async () => snap([ev(1), ev(2), ev(3)]),
+  goalId?: () => string | null,
+) {
   const sockets: FakeSocket[] = [];
   const timers: { fn: () => void; ms: number }[] = [];
   const fetched: string[] = [];
   const conn = new Connection({
     apiUrl: "http://api.test",
+    goalId,
     openSocket: (url) => { const s = new FakeSocket(url); sockets.push(s); return s; },
     fetchJson: (url) => { fetched.push(url); return fetchImpl(url); },
     setTimer: (fn, ms) => { const timer = { fn, ms }; timers.push(timer); return timer; },
@@ -37,6 +41,19 @@ describe("Connection", () => {
   it("derives the ws url", () => {
     expect(wsUrl("http://x:8000")).toBe("ws://x:8000/ws");
     expect(wsUrl("https://x.onrender.com")).toBe("wss://x.onrender.com/ws");
+  });
+
+  it("pins the tab's current goal on reconnect and refresh, ignoring corrupt storage", async () => {
+    let id = "11111111-2222-4333-8444-555555555555";
+    const { conn, sockets, fetched } = setup(undefined, () => id);
+    conn.start();
+    expect(sockets[0].url).toBe(`ws://api.test/ws?goal_id=${id}`);
+    id = "7e7164c6-6434-458d-b51b-8ce75599074f";
+    await conn.refreshSnapshot();
+    expect(fetched[0]).toBe(`http://api.test/state?goal_id=${id}`);
+    id = "invalid&goal_id=unexpected";
+    await conn.refreshSnapshot();
+    expect(fetched[1]).toBe("http://api.test/state");
   });
 
   it("fetches /state once when a batch reports dropped events", async () => {

@@ -7,8 +7,8 @@
 //
 // Render's free tier needs anything from ~30s to a couple of minutes to boot a sleeping Docker
 // service, so the wake window is 3 minutes, not 1 (a 60s window was regularly missed on the first
-// visit after idle). A GitHub Actions cron (.github/workflows/keep-alive.yml) also pings /healthz
-// every 10 minutes so the backend is usually awake before anyone arrives.
+// visit after idle). GitHub may delay the scheduled health check, so visitors still need
+// to handle a full cold start.
 //
 // Everything outside (the request, the clock) is injected, so the state machine is unit-tested.
 export type HealthState = "waking" | "connected" | "offline";

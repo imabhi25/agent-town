@@ -192,7 +192,12 @@ def _row(record: asyncpg.Record, *fields: str) -> dict:
 
 
 async def build_snapshot(
-    pool: asyncpg.Pool, redis: Redis, up_to: str = "+", worker_ids: list[str] | None = None
+    pool: asyncpg.Pool,
+    redis: Redis,
+    up_to: str = "+",
+    worker_ids: list[str] | None = None,
+    *,
+    goal_id: UUID | None = None,
 ) -> dict:
     """Everything a client needs to draw the world: goals, tasks, workers, queue depth, dead
     jobs (for replay) and the last 100 events (oldest first, up to the stream id `up_to`)."""
@@ -203,7 +208,7 @@ async def build_snapshot(
     # One database snapshot for the counters, graph and stats, even when workers are
     # committing during the handshake. The stream may still be catching up to Postgres.
     async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
-        snapshot = await _read_snapshot(conn, redis, worker_ids, last_id)
+        snapshot = await _read_snapshot(conn, redis, worker_ids, last_id, goal_id)
     snapshot["events"] = [parse_event(sid, f) for sid, f in reversed(entries)]
     snapshot["open_circuits"] = [
         name
@@ -214,10 +219,10 @@ async def build_snapshot(
 
 
 async def _read_snapshot(
-    conn: asyncpg.Connection, redis: Redis, worker_ids: list[str], last_id: str
+    conn: asyncpg.Connection, redis: Redis, worker_ids: list[str], last_id: str, goal_id: UUID | None
 ) -> dict:
     # Keep approval gates reachable after a busy spell. Both windows are bounded,
-    # and a recent goal waiting for approval belongs in the response just once.
+    # and an overlap with this tab's saved goal still returns exactly one graph.
     goal_rows = await conn.fetch(
         f"""
         WITH selected AS (
@@ -227,12 +232,15 @@ async def _read_snapshot(
                 SELECT 1 FROM tasks t
                 WHERE t.goal_id = g.id AND t.status = 'awaiting_approval'
              ) ORDER BY g.created_at DESC, g.id LIMIT $1)
+            UNION
+            SELECT id FROM goals WHERE id = $2
         )
         SELECT id, prompt, status, plan_source, error, created_at, planned_at,
                fallback_reason, used_backup
         FROM ({GOALS_WITH_PLAN}) g JOIN selected USING (id) ORDER BY created_at DESC, id
         """,
         SNAPSHOT_GOALS,
+        goal_id,
     )
     goal_ids = [g["id"] for g in goal_rows]
     task_rows = await conn.fetch(

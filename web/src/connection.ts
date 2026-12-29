@@ -14,6 +14,7 @@ export interface SocketLike {
 
 export interface ConnectionDeps {
   apiUrl: string; // e.g. http://localhost:8000
+  goalId?: () => string | null;
   openSocket: (url: string) => SocketLike;
   fetchJson: (url: string) => Promise<unknown>;
   setTimer: (fn: () => void, ms: number) => unknown;
@@ -44,6 +45,7 @@ export class Connection {
   private gapDuringRefresh: TownEvent | null = null;
   private sinceSnapshot = 0;
   private stopped = false;
+  private handshake?: (ready: boolean) => void;
 
   /** The store is shared with the replay engine: the map reads it, whoever fills it. */
   constructor(
@@ -55,14 +57,18 @@ export class Connection {
     return this.store.view;
   }
 
-  start() {
+  /** For an automatic switch, leave the shared store with its current replay until we
+   * have a valid snapshot. The controller switches sources synchronously before dispatch. */
+  start(handshake?: (ready: boolean) => void) {
     if (this.socket || this.retryTimer !== null) return;
+    this.handshake = handshake;
     this.stopped = false;
     this.open();
   }
 
   stop() {
     this.stopped = true;
+    this.handshake = undefined;
     if (this.retryTimer !== null) this.deps.clearTimer(this.retryTimer);
     this.retryTimer = null;
     this.detach();
@@ -82,15 +88,28 @@ export class Connection {
 
   private disconnected() {
     this.detach();
+    if (this.handshake) {
+      const notify = this.handshake;
+      this.handshake = undefined;
+      notify(false);
+      return; // HealthMonitor owns the next attempt. Don't drop the replay.
+    }
     this.store.setStatus("closed"); // the controller can switch to replay and stop us here
     if (!this.stopped) this.scheduleReconnect();
   }
 
+  // The shared feed is bounded. A busy demo must not evict the visitor's own goal.
+  private withGoal(url: string) {
+    const id = this.deps.goalId?.();
+    return id && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)
+      ? `${url}?goal_id=${id}` : url;
+  }
+
   private open() {
-    this.store.setStatus("connecting");
+    if (!this.handshake) this.store.setStatus("connecting");
     let socket: SocketLike;
     try {
-      socket = this.deps.openSocket(wsUrl(this.deps.apiUrl));
+      socket = this.deps.openSocket(this.withGoal(wsUrl(this.deps.apiUrl)));
     } catch {
       this.disconnected();
       return;
@@ -110,6 +129,13 @@ export class Connection {
         return this.disconnected();
       }
       if (!isMessage(msg)) return this.disconnected();
+      if (this.handshake) {
+        if (msg.type !== "snapshot") return this.disconnected();
+        const notify = this.handshake;
+        this.handshake = undefined;
+        notify(true);
+        if (this.socket !== socket) return;
+      }
       this.handle(msg);
       if (msg.type === "snapshot" && this.socket === socket) {
         if (this.handshakeTimer !== null) this.deps.clearTimer(this.handshakeTimer);
@@ -152,7 +178,7 @@ export class Connection {
     this.gapDuringRefresh = null;
     let retry = false;
     try {
-      const snap = await this.deps.fetchJson(`${this.deps.apiUrl}/state`);
+      const snap = await this.deps.fetchJson(this.withGoal(`${this.deps.apiUrl}/state`));
       if (this.socket !== source) return;
       if (!isMessage(snap) || snap.type !== "snapshot") throw new Error("Missing snapshot");
       this.handle(snap);

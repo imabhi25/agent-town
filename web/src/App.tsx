@@ -24,6 +24,9 @@ import "./styles.css";
 
 const API_URL = ((import.meta.env.VITE_API_URL as string | undefined) || "http://localhost:8000").replace(/\/+$/, "");
 const GOAL_KEY = `agent-town.goal:${API_URL}`;
+function savedGoalId() {
+  try { return sessionStorage.getItem(GOAL_KEY); } catch { return null; }
+}
 const timers = {
   setTimer: (fn: () => void, ms: number) => setTimeout(fn, ms),
   clearTimer: (t: unknown) => clearTimeout(t as number),
@@ -41,7 +44,8 @@ export function App() {
     const store = new TownStore();
     const health = new HealthMonitor({
       ping: async () => {
-        const body = await getJson<{ status?: string; live?: boolean }>(`${API_URL}/healthz`, 10_000);
+        // Allow a normal cold start to finish before aborting and starting over.
+        const body = await getJson<{ status?: string; live?: boolean }>(`${API_URL}/healthz`, 45_000);
         return { ok: body.status === "ok", live: body.live };
       },
       now: () => Date.now(),
@@ -58,6 +62,7 @@ export function App() {
         new Connection(
           {
             apiUrl: API_URL,
+            goalId: savedGoalId,
             openSocket: (url) => new WebSocket(url) as never,
             fetchJson: (url) => getJson(url, 15_000),
             ...timers,
@@ -146,9 +151,7 @@ export function App() {
       ? { id: demo.goalId, prompt: "Chaos recovery — pause mid-job, XAUTOCLAIM, approve" }
       : ui.goal;
   // The event stream is shared. Remember only this tab's last accepted ID, never the prompt.
-  const [lastGoalId, setLastGoalId] = useState(() => {
-    try { return sessionStorage.getItem(GOAL_KEY); } catch { return null; }
-  });
+  const [lastGoalId, setLastGoalId] = useState(savedGoalId);
   useEffect(() => {
     if (!submitted?.id) return;
     setLastGoalId(submitted.id);

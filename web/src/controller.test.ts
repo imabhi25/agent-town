@@ -76,7 +76,13 @@ function setup(opts: { traces?: Record<string, Trace>; submit?: (p: string) => {
   return {
     ctl, store, health, sockets, tick, flush, ids, loads,
     hold: () => { holdLoads = true; },
-    async backendComesUp() { backendUp = true; health.start(); await flush(); },
+    async backendComesUp(withSnapshot = true) {
+      const previous = sockets.length;
+      backendUp = true;
+      health.start();
+      await flush();
+      if (withSnapshot) sockets[previous]?.send(snap());
+    },
   };
 }
 
@@ -231,6 +237,64 @@ describe("Controller", () => {
     expect(ui.health).toBe("offline");
     s.tick(0);
     expect(s.ids()).toEqual([1]);
+  });
+
+  it("keeps the recording playing until the first real snapshot, even over repeated 502s", async () => {
+    const s = setup();
+    await s.ctl.init();
+    s.tick(0);
+    await s.backendComesUp(false);
+    const epoch = s.store.state.epoch;
+    expect(s.ctl.getUi().mode).toBe("recorded");
+    expect(s.ids()).toEqual([1]);
+    s.sockets[0].close();
+    expect(s.health.state).toBe("offline");
+    await s.backendComesUp(false);
+    s.sockets[1].send({ type: "events", events: [ev(998, 0)] }); // no snapshot
+    expect(s.store.state.epoch).toBe(epoch);
+    s.tick(1000);
+    expect(s.ids()).toEqual([1, 2]);
+    await s.backendComesUp(false);
+    s.sockets[2].send(snap([ev(999, 0)]));
+    expect(s.ctl.getUi().mode).toBe("live");
+    expect(s.ids()).toEqual([999]);
+    expect(s.store.status).toBe("open");
+  });
+
+  it("restores a live goal accepted during a disconnect, without a second POST", async () => {
+    let submissions = 0;
+    const s = setup({ submit: () => {
+      submissions++;
+      return { ok: true, status: 201, message: "", goalId: "own" };
+    } });
+    await s.ctl.init();
+    await s.backendComesUp();
+    const request = s.ctl.submitPrompt("own goal");
+    s.sockets[0].close();
+    await request;
+    await s.flush();
+    expect(s.ctl.getUi().mode).toBe("recorded");
+    expect(s.ctl.getUi().goal).toBeUndefined();
+    await s.backendComesUp();
+    expect(s.ctl.getUi().goal).toEqual({ id: "own", prompt: "own goal" });
+    expect(s.ctl.getUi().notice).toBe("");
+    expect(submissions).toBe(1);
+  });
+
+  it("cancels a pending handshake when visitors choose to stay on the replay", async () => {
+    const s = setup();
+    await s.ctl.init();
+    await s.backendComesUp(false);
+    s.ctl.pause();
+    expect(s.sockets[0].closed).toBe(true);
+    s.sockets[0].send(snap([ev(999, 0)]));
+    expect(s.ctl.getUi().mode).toBe("recorded");
+    expect(s.ids()).not.toContain(999);
+    s.ctl.goLive();
+    s.sockets[1].send(snap());
+    s.sockets[1].close();
+    await s.backendComesUp();
+    expect(s.ctl.getUi().mode).toBe("live");
   });
 
   it("explains why live controls are off, depending on the state", async () => {

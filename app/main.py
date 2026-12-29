@@ -161,8 +161,10 @@ def _embedded_ids(state) -> list[str] | None:
     return sorted(workers.tasks) if workers is not None else None
 
 
-async def _snapshot(state, up_to: str = "+") -> dict:
-    snapshot = await build_snapshot(state.pool, state.redis, up_to=up_to, worker_ids=_embedded_ids(state))
+async def _snapshot(state, up_to: str = "+", goal_id: UUID | None = None) -> dict:
+    snapshot = await build_snapshot(
+        state.pool, state.redis, up_to=up_to, worker_ids=_embedded_ids(state), goal_id=goal_id
+    )
     workers = getattr(state, "workers", None)
     if workers is not None:
         mock = getattr(workers.provider, "mock", workers.provider)
@@ -171,13 +173,13 @@ async def _snapshot(state, up_to: str = "+") -> dict:
 
 
 @app.get("/state")
-async def get_state(request: Request):
+async def get_state(request: Request, goal_id: UUID | None = None):
     """The same snapshot a WebSocket client receives on connect."""
-    return await _snapshot(request.app.state)
+    return await _snapshot(request.app.state, goal_id=goal_id)
 
 
 @app.websocket("/ws")
-async def ws_endpoint(websocket: WebSocket):
+async def ws_endpoint(websocket: WebSocket, goal_id: UUID | None = None):
     """Snapshot first, then batched live events (see app/hub.py)."""
     if not _origin_allowed(websocket.headers.get("origin")):
         await websocket.close(code=1008)  # policy violation: not our site
@@ -187,7 +189,7 @@ async def ws_endpoint(websocket: WebSocket):
     await state.hub.ensure_active()
     client = state.hub.register(websocket.send_json, websocket.close)
     try:
-        snapshot = await _snapshot(state, up_to=client.join_id)
+        snapshot = await _snapshot(state, up_to=client.join_id, goal_id=goal_id)
         await websocket.send_json(snapshot)
         client.start()
         while True:  # we only listen for the disconnect; clients send nothing

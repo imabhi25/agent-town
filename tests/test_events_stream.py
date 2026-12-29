@@ -140,6 +140,32 @@ async def test_snapshot_returns_only_the_last_100_events_oldest_first(pool, redi
     assert [e["payload"]["n"] for e in snap["events"]] == list(range(30, 130))
 
 
+async def test_snapshot_can_restore_one_older_goal_without_expanding_other_tabs(api, pool):
+    old = await pool.fetchval(
+        "INSERT INTO goals (prompt, status, created_at) "
+        "VALUES ('saved', 'succeeded', now() - interval '1 day') RETURNING id"
+    )
+    await pool.execute(
+        "INSERT INTO tasks (goal_id, name, status) VALUES ($1, 'Final review', 'succeeded')",
+        old,
+    )
+    await pool.execute(
+        "INSERT INTO goals (prompt, status) SELECT 'Shared', 'succeeded' "
+        "FROM generate_series(1, $1::int)",
+        SNAPSHOT_GOALS + 5,
+    )
+    saved = (await api.get(f"/state?goal_id={old}")).json()
+    assert len(saved["goals"]) == SNAPSHOT_GOALS + 1
+    assert saved["goals"][-1]["id"] == str(old)
+    assert [t["goal_id"] for t in saved["tasks"]] == [str(old)]
+    recent = saved["goals"][0]["id"]
+    for url in ("/state", f"/state?goal_id={recent}"):
+        shared = (await api.get(url)).json()
+        assert len(shared["goals"]) == SNAPSHOT_GOALS
+        assert not shared["tasks"]
+    assert (await api.get("/state?goal_id=invalid")).status_code == 422
+
+
 async def test_snapshot_keeps_pending_approvals_when_newer_goals_displace_the_graph(pool, redis):
     older = await pool.fetchval(
         "INSERT INTO goals (prompt, status) VALUES ('Needs approval', 'running') RETURNING id"
