@@ -263,7 +263,7 @@ async def test_no_api_key_uses_mock(redis):
     assert result.source == "mock"
 
 
-# --- Gemma 4 (the default model) ----------------------------------------------------------------
+# --- Model defaults and request formats --------------------------------------------------------
 
 
 def rich_task(id_, deps=None, approval=False, role="Builder", group="Build") -> dict:
@@ -282,11 +282,13 @@ RICH = plan_json(
 )
 
 
-def test_default_model_is_gemma_4():
+def test_flash_lite_default_and_explicit_gemma_override(monkeypatch):
     from app.config import Settings
 
-    assert Settings().gemini_model == "gemma-4-26b-a4b-it"
-    assert Settings(gemini_model="gemini-2.5-flash").gemini_model == "gemini-2.5-flash"
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    assert Settings(_env_file=None).gemini_model == "gemini-3.1-flash-lite"
+    monkeypatch.setenv("GEMINI_MODEL", "gemma-4-26b-a4b-it")
+    assert Settings(_env_file=None).gemini_model == "gemma-4-26b-a4b-it"
 
 
 async def test_gemma_request_is_json_mode_with_schema_and_no_thinking_config(cap):

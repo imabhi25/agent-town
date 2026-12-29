@@ -216,7 +216,7 @@ The backend reads these environment variables (`.env.example` has them all; host
 | `PLANNER` | `fixed` | `fixed` offers live presets without a key. `gemini` also accepts free text and uses the mock planner when no key is set. |
 | `DATABASE_URL`, `REDIS_URL` | local compose | Postgres and Redis |
 | `GEMINI_API_KEY`, `GEMINI_DAILY_CAP` | empty, `50` | Only used when `PLANNER=gemini`; server-side only |
-| `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | `gemma-4-26b-a4b-it`, empty | Primary and optional backup models on the same Gemini API project. [Deployment guide](docs/DEPLOY.md#verify-gemini) |
+| `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | `gemini-3.1-flash-lite`, empty | Primary and optional backup models on the same Gemini API project. [Deployment guide](docs/DEPLOY.md#verify-gemini) |
 | `LIVE_DEMO`, `CORS_ORIGINS`, `LIVE_GOALS_DAILY_CAP` | off | The public-demo profile and its limits |
 
 ## Run it

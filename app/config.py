@@ -14,9 +14,8 @@ class Settings(BaseSettings):
     # retried once, fallback plan) when a key is set, else the mock planner.
     planner: Literal["fixed", "gemini"] = "fixed"
     gemini_api_key: str = ""
-    # Any Gemini API model id. Gemma 4 (26B MoE, ~4B active) is the default: JSON mode with a
-    # response schema, no thinking config. GEMINI_MODEL=gemini-2.5-flash switches back.
-    gemini_model: str = "gemma-4-26b-a4b-it"
+    # Planning and goal tasks share this primary. Fixed presets never call it.
+    gemini_model: str = "gemini-3.1-flash-lite"
     # Optional Gemini API model for temporary outages. Shares the key, call cap and deadline.
     gemini_fallback_model: str = ""
     # Hard daily limit on real Gemini calls (counted in Redis). Over it, the mock planner is used.

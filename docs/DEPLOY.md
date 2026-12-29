@@ -23,6 +23,11 @@ their own workers and the chaos controls would only reach one of them.
 Set these on **Render** (dashboard, or `render.yaml` + Blueprint). Secrets are `sync: false` in
 `render.yaml`, so Render asks for them and they are never in git.
 
+Manage `PLANNER`, the model IDs and the two daily caps on the **API service**.
+[Render preserves omitted keys](https://render.com/docs/blueprint-spec#setting-environment-variables)
+on Blueprint sync. Existing services keep their settings, including old model IDs.
+Fresh deployments use the defaults below and start with fixed presets.
+
 | Variable | Value | Secret? | Why |
 |---|---|---|---|
 | `LIVE_DEMO` | `true` | no | Six embedded workers, a 45-second lease, daily caps, up to 100 jobs per flood and sleep when idle |
@@ -34,7 +39,7 @@ Set these on **Render** (dashboard, or `render.yaml` + Blueprint). Secrets are `
 | `CORS_ORIGINS` | `https://YOUR-SITE.vercel.app` (no trailing slash) | no | Allowed browser origins for the API and WebSocket. The demo has no user authentication. |
 | `GEMINI_API_KEY` | leave empty with `PLANNER=fixed` | **yes** | Not needed (and ignored) when `PLANNER=fixed`. With `PLANNER=gemini`: empty = mock planner only. Server-side only, never in the web app |
 | `GEMINI_DAILY_CAP` | `50` | no | Hard daily cap on real Gemini calls; over it, the mock planner runs |
-| `GEMINI_MODEL` | `gemma-4-26b-a4b-it` | no | Primary model for planning and tasks. |
+| `GEMINI_MODEL` | `gemini-3.1-flash-lite` | no | Primary model for planning and tasks. |
 | `GEMINI_FALLBACK_MODEL` | empty | no | Optional second model on the same Gemini API project. |
 | `LIVE_GOALS_DAILY_CAP` | `30` | no | Live goals per UTC day across everyone; over it the API answers 429 |
 
@@ -99,11 +104,16 @@ The planner and workers share the daily cap. The goal, the live `goal.planned` e
 the reconnect snapshot include a `fallback_reason` when the planner uses a demo plan.
 Older goals can lack this information. The service never sends the raw provider message.
 
-To handle temporary outages, set `GEMINI_FALLBACK_MODEL` on the API service to a distinct
-model available to the project, such as `gemini-3.1-flash-lite`. This optional variable is
-managed on the service, outside the Blueprint. Leave it empty to disable failover. Deploy
-after changing it. Check [Google's pricing](https://ai.google.dev/gemini-api/docs/pricing)
-before enabling a model on a paid project.
+To move an existing service off a primary returning repeated 503s, set
+`GEMINI_MODEL=gemini-3.1-flash-lite` and choose a distinct optional backup such as
+`GEMINI_FALLBACK_MODEL=gemini-3.5-flash-lite`. Save both values together and deploy.
+Identical model IDs disable failover. Leave the backup empty to use just one model.
+Check [pricing](https://ai.google.dev/gemini-api/docs/pricing) and
+[model availability](https://ai.google.dev/gemini-api/docs/deprecations) for your project.
+
+Verify with a **new** custom goal. A primary-only run has `plan_source: "gemini"` and
+`used_backup: false` on the goal, plus `source: "gemini"` and `used_backup: false` on
+every task output. Existing results describe the routing at the time they ran.
 
 With a backup configured, the first model gets half the worker timeout. For a timeout,
 HTTP 408 or 5xx, the other model can use the remaining time. Every call needs its own

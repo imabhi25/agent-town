@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
@@ -11,7 +12,7 @@ from helpers import CountingMock, _acked, _wait_for
 from test_planner import VALID, FakeClient
 
 from app.budget import DailyCap
-from app.config import settings
+from app.config import Settings, settings
 from app.dispatcher import publish_pending
 from app.hub import build_snapshot
 from app.planner import GeminiPlanner, make_plan
@@ -51,6 +52,49 @@ async def test_provider_declines_never_trigger_another_model(redis, planning, bl
     assert len(client.calls) == 1
 
 
+@asynccontextmanager
+async def offline_sdk(respond):
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as session:
+        options = types.HttpOptions(base_url="http://127.0.0.1:1", httpx_async_client=session)
+        client = genai.Client(api_key="offline", http_options=options)
+        try:
+            yield client
+        finally:
+            await client.aio.aclose()
+            client.close()
+
+
+@pytest.mark.parametrize("outage_on_primary", [False, True])
+async def test_flash_lite_plan_and_task_routing(redis, monkeypatch, outage_on_primary):
+    """Use the real SDK serializer and count every call, including a simulated 503."""
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    primary = Settings(_env_file=None).gemini_model
+    backup = BackupModel("gemini-3.5-flash-lite", 2)
+    calls = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        calls.append(request.url.path.split("/")[-1])
+        if outage_on_primary and len(calls) == 1:
+            return httpx.Response(503, json={"error": {"code": 503, "message": "unavailable"}})
+        planning = "responseSchema" in body.get("generationConfig", {})
+        assert bool(body.get("systemInstruction")) == planning
+        part = {"text": VALID if planning else "final answer"}
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [part]}}]})
+
+    async with offline_sdk(respond) as client:
+        cap = DailyCap(redis, 3 if outage_on_primary else 2)
+        plan = await GeminiPlanner(client, primary, cap, backup).plan("book swap")
+        provider = RoutingProvider(CountingMock(), client, primary, cap, backup)
+        output = await provider.complete("review", real=True, prefer_backup=plan.used_backup)
+    assert plan.source == "gemini" and plan.used_backup is outage_on_primary
+    assert output == {"source": "gemini", "used_backup": outage_on_primary, "text": "final answer"}
+    first = "gemini-3.1-flash-lite:generateContent"
+    second = "gemini-3.5-flash-lite:generateContent"
+    assert calls == ([first, second, second] if outage_on_primary else [first, first])
+    assert not await cap.acquire()
+
+
 async def test_sdk_rebuilds_the_schema_request_for_the_backup(redis):
     """Serialize the actual SDK requests on a local transport with no network or real key."""
     requests = []
@@ -64,17 +108,11 @@ async def test_sdk_rebuilds_the_schema_request_for_the_backup(redis):
             200, json={"candidates": [{"content": answer, "finishReason": "STOP"}]}
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as session:
-        options = types.HttpOptions(base_url="http://127.0.0.1:1", httpx_async_client=session)
-        client = genai.Client(api_key="offline", http_options=options)
-        try:
-            planner = GeminiPlanner(
-                client, "gemma-primary", DailyCap(redis, 2), BackupModel("gemini-3.1-flash-lite", 2)
-            )
-            result = await planner.plan("book swap")
-        finally:
-            await client.aio.aclose()
-            client.close()
+    async with offline_sdk(respond) as client:
+        planner = GeminiPlanner(
+            client, "gemma-primary", DailyCap(redis, 2), BackupModel("gemini-3.1-flash-lite", 2)
+        )
+        result = await planner.plan("book swap")
     assert result.source == "gemini" and result.used_backup
     (first_path, first), (second_path, second) = requests
     assert (

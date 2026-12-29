@@ -268,7 +268,7 @@ def _unsupported_config(e: Exception) -> bool:
 
 
 class GeminiPlanner:
-    """Real planner (Gemma 4 by default, any Gemini API model via GEMINI_MODEL). `client` is a
+    """Real planner (Flash-Lite by default, configurable via GEMINI_MODEL). `client` is a
     google-genai Client (or a test double with the same shape).
 
     Requests use JSON mode with the Pydantic response_schema and no thinking config (Gemma 4
