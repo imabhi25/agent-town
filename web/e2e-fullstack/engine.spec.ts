@@ -75,6 +75,11 @@ test("a typed goal is planned, runs on the workers, waits for approval, and fini
   await page.getByText("Task results", { exact: true }).click();
   await expect(page.locator(".task-results strong")).toHaveCount(4);
   await expect(page.locator(".task-results .result-source")).toHaveText(["Demo", "Demo", "Demo", "Demo"]);
+  await expect(page.locator(".final-result")).toContainText("Review and publish");
+  await expect(page.getByRole("button", { name: "Copy result" })).toBeVisible();
+  await expect(page.locator(".result-step[open]")).toHaveCount(0);
+  await page.locator(".result-step summary").first().click();
+  await expect(page.locator(".result-step[open] p")).toContainText("[mock] result for");
   await expect(page.locator(".task-results")).toContainText("[mock] result for");
   const otherCard = page.locator(".approvals .card").filter({ hasText: otherId.slice(0, 8) });
   await expect(otherCard).toBeVisible({ timeout: 45_000 });

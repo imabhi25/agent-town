@@ -32,10 +32,11 @@ the README and the data disagree.
 
 ## Live demo
 Visit [agent-town-delta.vercel.app](https://agent-town-delta.vercel.app) ([how it is hosted](docs/DEPLOY.md)).
-The site plays a recorded run while the backend wakes. It switches to **Live** automatically
-unless you have already chosen or paused a recording. In Live, click **Run Chaos Demo** to
+The site plays a recording until the first live snapshot arrives. It reconnects automatically
+after an interruption unless you choose or pause a recording. In Live, click **Run Chaos Demo** to
 interrupt a worker during a task. Watch another worker reclaim that task, then approve the
-highlighted step in **Blueprint**. Open **Task results** on the completed goal to read the outputs.
+highlighted step in **Blueprint**. Open **Task results** to read or copy the final answer.
+Expand any earlier task to see its contribution and which provider produced it.
 The **Chaos & DLQ** tab also lets you adjust mock failures, flood the queue and replay dead jobs.
 
 The public demo is shared. Use sample data. Other visitors can see goals, inspect outputs and
@@ -63,9 +64,11 @@ flowchart LR
 Live presets use a fixed task graph and mock workers on either planner setting. With
 `PLANNER=gemini`, free text goes through a schema-validated planner with two attempts.
 It can use the second attempt to repair an invalid response or switch to an optional backup
-model during an outage. Both models share the same daily cap. The demo continues offline
+model during an outage. A successful switch gives the primary five minutes to recover.
+Both models share the same daily cap. The demo continues offline
 when credentials, budget or service availability prevent planning.
-Each task waits for its dependencies and any required approval.
+Each task waits for its dependencies and any required approval. The live planner checks
+that the final review waits for every branch of the plan.
 The live goal card explains why a demo plan ran. Open **Task results** to see which outputs
 came from Gemini and which came from the demo, even if the daily cap was reached mid-goal.
 

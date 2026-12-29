@@ -83,13 +83,16 @@ The live lease is 45 seconds and workers check for expired claims every 30 secon
 
 All visitors share the goal list, task outputs, approvals and worker controls. Keep this deployment
 for demonstrations using sample data. The browser stores the most recent submitted goal ID in
-session storage so a reload can select it again while it remains in the snapshot.
+session storage. On a reload or reconnect, the tab includes the ID in the optional
+`goal_id` query parameter on `/ws` and `/state`. Its snapshot can include one additional
+goal and its tasks, even after newer goals fill the shared list. This does not grant privacy.
 
 ### Verify Gemini
 
 Submit a short fictional goal in **Live** mode. A preset always uses demo workers.
 Look for **Gemini planned this goal** and open **Task results** after approval. A successful
-end-to-end Gemini run has a **Gemini** label on every output.
+end-to-end Gemini run has a **Gemini** label on every output. **Copy result** copies the
+original answer, including any formatting. Expand the other tasks to see the supporting work.
 
 In `GET /goals/{id}`, check `plan_source` and each `result.tasks[].output.source` separately.
 The planner and workers share the daily cap. The goal, the live `goal.planned` event and
@@ -102,12 +105,18 @@ managed on the service, outside the Blueprint. Leave it empty to disable failove
 after changing it. Check [Google's pricing](https://ai.google.dev/gemini-api/docs/pricing)
 before enabling a model on a paid project.
 
-The first model gets half the worker timeout when a backup is available. A timeout,
-HTTP 408 or 5xx can switch to the backup within the original deadline. Every call needs
-its own daily budget reservation. The planner has at most two attempts total. HTTP 429
-and authentication errors never trigger a switch. Tasks follow a successful backup plan
-directly, even after an approval or restart. Look for `used_backup: true` on the goal or
-on each task output to identify which calls used the backup.
+With a backup configured, the first model gets half the worker timeout. For a timeout,
+HTTP 408 or 5xx, the other model can use the remaining time. Every call needs its own
+daily budget reservation. The planner has at most two attempts total. HTTP 429 and
+authentication errors never trigger a switch. Explicit provider refusals also stop after
+the first response, including refusals delivered in an HTTP 200 response.
+
+After a temporary primary failure and a valid backup plan, that planner process starts
+new goals on the backup for five minutes. Ordinary backup successes do not extend the
+window. The next goal after the window starts on the primary. This uses no background
+model calls. The preference for an existing goal is stored with its plan, so its tasks
+start on the same model even after a restart or approval. If the backup then becomes
+unavailable, a task can try the primary. Check `used_backup` for the plan and each output.
 
 | Reason | What to check |
 |---|---|
@@ -120,16 +129,20 @@ on each task output to identify which calls used the backup.
 ## What the free tiers do to the demo
 - **Render free** spins the service down after about 15 minutes without traffic and takes from
   about 30 seconds to a couple of minutes to start again. Two things cover that:
-  - **Keep-alive:** `.github/workflows/keep-alive.yml` pings `/healthz` every 10 minutes, so the
-    backend is normally already up when someone visits. `/healthz` touches neither Postgres nor
+  - GitHub schedules `.github/workflows/keep-alive.yml` every 10 minutes starting at minute 3.
+    Runs can be delayed or skipped. The check retries failed responses for up to three minutes,
+    including temporary 502s and HTML loading pages. It checks for `status: ok` and `live: true`.
+    Idle workers can report `sleeping: true` while healthy. `/healthz` touches neither Postgres nor
     Redis and the sleep gate still stops all polling after 5 idle minutes, so this costs no Neon or
     Upstash budget. One always-on free service is about 744 of Render's 750 free instance-hours a
     month: if you add another free Render service, turn the workflow off (Actions, Disable workflow).
     GitHub pauses scheduled workflows after 60 days without repository activity; re-enable it in the
     Actions tab. Set the repository variable `KEEP_ALIVE_URL` if the backend URL changes.
-  - The page polls `/healthz` every 5 seconds for up to 3 minutes, then every 15 seconds.
-    If the live stream cannot deliver its first snapshot within 15 seconds, the page returns to
-    the recording. A visitor who chose or paused a recording can switch to Live manually.
+  - The browser lets each health request run for up to 45 seconds. It waits 5 seconds between
+    failed requests for the first 3 minutes and 15 seconds thereafter. The recording keeps
+    playing until the first live snapshot arrives. A 15-second socket timeout or a dropped
+    connection starts another health check after 15 seconds. Choosing a recording, pausing
+    or changing playback speed keeps the visitor on that recording until they select **Live**.
 - **Neon free** can suspend after work drains. After `IDLE_SLEEP_SECONDS` (300 by default),
   workers may sleep once no jobs or unpublished entries remain. A pending approval can wait
   through sleep. Approving or rejecting the task wakes the dispatcher and event publisher.
